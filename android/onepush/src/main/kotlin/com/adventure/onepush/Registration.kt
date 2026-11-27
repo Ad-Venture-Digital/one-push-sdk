@@ -23,9 +23,12 @@ data class RegistrationPayload(
     val environment: OnePushEnvironment,
     val consent: Boolean,
     val permission: String,
+    /** Sunucunun bildiği önceki token (token değiştiyse). */
+    val previousToken: String? = null,
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("token", token); put("platform", "android")
+        previousToken?.let { put("previous_token", it) }
         appInstanceId?.let { put("app_instance_id", it) }
         userId?.let { put("user_id", it) }
         put("attributes", JSONObject(attributes))

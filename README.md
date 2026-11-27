@@ -1,6 +1,6 @@
 # Ad Venture One Push SDK
 
-**English below · Türkçe aşağıda.** Version 0.1.0 (pre-release, 19 Oct 2026). Source of truth for decisions and the API contract: `docs/ONE_PUSH_PLANI.md` in the One repository.
+**English below · Türkçe aşağıda.** Version 0.1.1 (pre-release, 27 Nov 2026; native cores — the Flutter and React Native bridge packages still carry 0.1.0). Source of truth for decisions and the API contract: `docs/ONE_PUSH_PLANI.md` in the One repository.
 
 ## English
 

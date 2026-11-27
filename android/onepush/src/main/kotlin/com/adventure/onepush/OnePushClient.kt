@@ -23,6 +23,8 @@ class OnePushClient(
 ) {
     data class State(
         var token: String? = null,
+        /** Sunucunun bildiği SON token; token değişince dolar, değişim onaylanınca boşalır (sunucu eski kaydı yenisine çevirir). */
+        var previousToken: String? = null,
         var appInstanceId: String? = null,
         var userId: String? = null,
         var attributes: MutableMap<String, String> = LinkedHashMap(),
@@ -39,12 +41,18 @@ class OnePushClient(
     internal val inbox = InboxStore(storageDir)
     private val lock = Any()
     private var state: State = loadState()
+    /** Durum her değiştiğinde artar: kayıt cevabı geldiğinde gönderilen hâlin hâlâ güncel olup olmadığı bununla anlaşılır. */
+    private var revision = 0
 
     /** GA4 köprüsü: açılışta one_push_open{push_id, push_turu, kampanya_id}. Firebase adaptörü bağlar. */
     var analyticsLogger: ((String, Map<String, String>) -> Unit)? = null
 
     // ---- kimlik ve özellikler
-    fun setPushToken(token: String) = mutate { it.token = token }
+    fun setPushToken(token: String) = mutate {
+        if (it.token != null && it.previousToken == null) it.previousToken = it.token
+        it.token = token
+        if (it.previousToken == token) it.previousToken = null
+    }
     fun setAppInstanceId(id: String) = mutate { it.appInstanceId = id }
     fun setUserId(id: String?) = mutate { it.userId = id }
     fun setUserAttribute(key: String, value: String?) = mutate { if (value == null) it.attributes.remove(key) else it.attributes[key] = value }
@@ -69,7 +77,7 @@ class OnePushClient(
             val before = snapshotJson()
             change(state)
             val after = snapshotJson()
-            if (before != after) { state.registrationPending = true; persistLocked(); true } else false
+            if (before != after) { revision++; state.registrationPending = true; persistLocked(); true } else false
         }
         if (changed) flush()
     }
@@ -124,19 +132,26 @@ class OnePushClient(
     internal fun registrationPayload(): RegistrationPayload? = synchronized(lock) {
         val t = state.token ?: return null
         RegistrationPayload(t, state.appInstanceId, state.userId, LinkedHashMap(state.attributes), ArrayList(state.tags),
-            device, environment, state.consent, state.permission)
+            device, environment, state.consent, state.permission, previousToken = state.previousToken)
     }
 
     /** Önce bekleyen kayıt, sonra olay partileri; başarısız parti kuyrukta kalır. */
     fun flush() = executor.execute { flushNow() }
 
     internal fun flushNow() {
-        val pending = synchronized(lock) { state.registrationPending }
-        if (pending) {
+        // Kayıt uçuştayken gelen değişiklik eskiden KAYBOLUYORDU (27 Kas 2026, testle ölçüldü): cevap gelince
+        // "bekleyen kayıt yok" yazılıyor, sırada bekleyen flush hiçbir şey göndermiyordu. Artık yalnız
+        // gönderilen hâl hâlâ güncelse temizlenir.
+        val sentRevision = synchronized(lock) { if (state.registrationPending) revision else null }
+        if (sentRevision != null) {
             val payload = registrationPayload()
             if (payload != null) {
                 when (transport.send("register", "POST", payload.toJson(), headers())) {
-                    is TransportResult.Success -> synchronized(lock) { state.registrationPending = false; persistLocked() }
+                    is TransportResult.Success -> synchronized(lock) {
+                        if (revision == sentRevision) state.registrationPending = false
+                        if (state.previousToken == payload.previousToken) state.previousToken = null
+                        persistLocked()
+                    }
                     is TransportResult.Failure -> config.logger?.invoke("One Push: kayıt gönderilemedi, yeniden denenecek")
                 }
             }
@@ -156,7 +171,8 @@ class OnePushClient(
     internal val snapshot: State get() = synchronized(lock) { state.copy(attributes = LinkedHashMap(state.attributes), tags = ArrayList(state.tags)) }
 
     private fun snapshotJson(): String = JSONObject().apply {
-        put("token", state.token); put("app_instance_id", state.appInstanceId); put("user_id", state.userId)
+        put("token", state.token); put("previous_token", state.previousToken)
+        put("app_instance_id", state.appInstanceId); put("user_id", state.userId)
         put("attributes", JSONObject(state.attributes as Map<*, *>)); put("tags", JSONArray(state.tags))
         put("consent", state.consent); put("permission", state.permission)
         put("last_opened_push_id", state.lastOpenedPushId); put("last_opened_at", state.lastOpenedAtMs)
@@ -173,6 +189,7 @@ class OnePushClient(
         val o = JSONObject(stateFile.readText())
         State(
             token = o.nullStr("token"),
+            previousToken = o.nullStr("previous_token"),
             appInstanceId = o.nullStr("app_instance_id"),
             userId = o.nullStr("user_id"),
             attributes = o.optJSONObject("attributes")?.let { a -> a.keys().asSequence().associateWithTo(LinkedHashMap()) { a.getString(it) } } ?: LinkedHashMap(),

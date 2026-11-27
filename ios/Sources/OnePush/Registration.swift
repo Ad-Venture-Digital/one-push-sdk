@@ -4,6 +4,8 @@ import Foundation
 /// dışarıdan verilir ki test deterministik olsun.
 struct RegistrationPayload: Equatable {
     var token: String
+    /// Sunucunun bildiği önceki token (token değiştiyse); sunucu eski kaydı bununla bulup yenisine çevirir.
+    var previousToken: String? = nil
     var platform: String = "ios"
     var appInstanceId: String?
     var userId: String?
@@ -25,6 +27,7 @@ struct RegistrationPayload: Equatable {
             "device_model": deviceModel, "environment": environment.rawValue, "consent": consent,
             "permission": permission, "sdk_version": onePushSDKVersion,
         ]
+        if let p = previousToken { d["previous_token"] = p }
         if let a = appInstanceId { d["app_instance_id"] = a }
         if let u = userId { d["user_id"] = u }
         return d

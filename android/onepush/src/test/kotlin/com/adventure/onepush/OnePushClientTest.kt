@@ -15,8 +15,11 @@ class FakeTransport : OnePushTransport {
     data class Call(val path: String, val method: String, val body: JSONObject, val headers: Map<String, String>)
     val calls = ArrayList<Call>()
     var failNext = 0
+    /** İstek UÇUŞTAYKEN çalışır (başka iş parçacığından gelen değişikliği taklit eder); bir kez. */
+    var onSend: (() -> Unit)? = null
     override fun send(path: String, method: String, body: JSONObject, headers: Map<String, String>): TransportResult {
         calls.add(Call(path, method, body, headers))
+        onSend?.let { h -> onSend = null; h() }
         if (failNext > 0) { failNext--; return TransportResult.Failure(503, "HTTP 503") }
         return TransportResult.Success(JSONObject().put("ok", true))
     }
@@ -32,17 +35,21 @@ class OnePushClientTest {
     private lateinit var transport: FakeTransport
     private var clock = 1_800_000_000_000L
     private val direct = Executor { it.run() }
+    /** Gerçek yürütücü gibi SIRAYA koyar: uçuş sırasında istenen flush, uçuş bitince koşar. */
+    private val kuyruk = ArrayDeque<Runnable>()
+    private val sirali = Executor { kuyruk.addLast(it) }
+    private fun bosalt() { while (kuyruk.isNotEmpty()) kuyruk.removeFirst().run() }
 
     @Before fun setUp() {
         dir = File(System.getProperty("java.io.tmpdir"), "onepush-test-" + System.nanoTime()).apply { mkdirs() }
         transport = FakeTransport()
     }
 
-    private fun client(env: OnePushEnvironment = OnePushEnvironment.TEST): OnePushClient = OnePushClient(
+    private fun client(env: OnePushEnvironment = OnePushEnvironment.TEST, executor: Executor = direct): OnePushClient = OnePushClient(
         config = OnePushConfig(appKey = "app_abc", environment = env, attributionWindowMs = 3_600_000),
         transport = transport, storageDir = dir,
         device = DeviceInfo("1.2 (34)", "14", "Samsung SM-S911B", "tr_TR", "Europe/Istanbul"),
-        environment = env, bundleId = "com.lumvio.app", now = { clock }, executor = direct,
+        environment = env, bundleId = "com.lumvio.app", now = { clock }, executor = executor,
     )
 
     @Test fun payload_isareti_ve_oteki_saglayici() {
@@ -170,5 +177,50 @@ class OnePushClientTest {
         val c = client(); c.setPushToken("t"); c.setUserId("u")
         val c2 = client()
         assertEquals("t", c2.snapshot.token); assertEquals("u", c2.snapshot.userId)
+    }
+
+    @Test fun kayit_UCUSTAYKEN_gelen_degisiklik_KAYBOLMAZ() {
+        val c = client(executor = sirali)
+        transport.onSend = { c.setPermission("granted") }      // cevap gelmeden değişiklik
+        c.setPushToken("tok1"); bosalt()
+        assertEquals(listOf("POST register", "POST register"), transport.paths())
+        assertEquals("granted", transport.calls.last().body.getString("permission"))
+        assertFalse(c.snapshot.registrationPending)
+    }
+
+    @Test fun token_degisince_ESKI_token_bildirilir_onaydan_sonra_bildirilmez() {
+        val c = client(); c.setPushToken("tok1")
+        assertFalse(transport.calls[0].body.has("previous_token"))
+        c.setPushToken("tok2")
+        assertEquals("tok2", transport.calls.last().body.getString("token"))
+        assertEquals("tok1", transport.calls.last().body.getString("previous_token"))
+        c.addTag("vip")                                         // değişim onaylandı
+        assertFalse(transport.calls.last().body.has("previous_token"))
+    }
+
+    @Test fun token_degisimi_ONAYLANMADAN_yine_degisirse_sunucunun_BILDIGI_token_bildirilir() {
+        val c = client(); c.setPushToken("tok1")
+        transport.failNext = 2
+        c.setPushToken("tok2"); c.setPushToken("tok3")          // ikisi de sunucuya ulaşmadı
+        c.flush()
+        assertEquals("tok3", transport.calls.last().body.getString("token"))
+        assertEquals("tok1", transport.calls.last().body.getString("previous_token"))
+        assertFalse(c.snapshot.registrationPending)
+    }
+
+    @Test fun token_ESKISINE_donerse_kendini_eski_token_diye_bildirmez() {
+        val c = client(); c.setPushToken("tok1")
+        transport.failNext = 1
+        c.setPushToken("tok2"); c.setPushToken("tok1")
+        assertEquals("tok1", transport.calls.last().body.getString("token"))
+        assertFalse(transport.calls.last().body.has("previous_token"))
+    }
+
+    @Test fun eski_token_yeniden_acilista_UNUTULMAZ() {
+        var c = client(); c.setPushToken("tok1")
+        transport.failNext = 1
+        c.setPushToken("tok2")                                  // düşer
+        c = client(); c.flush()                                 // uygulama yeniden açıldı
+        assertEquals("tok1", transport.calls.last().body.getString("previous_token"))
     }
 }

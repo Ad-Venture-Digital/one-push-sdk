@@ -5,6 +5,9 @@ import Foundation
 public final class OnePushClient {
     struct State: Codable, Equatable {
         var token: String?
+        /// Sunucunun bildiği SON token; token değişince dolar, değişim sunucuda onaylanınca boşalır.
+        /// Sunucu bununla eski kaydı yenisiyle DEĞİŞTİRİR (yoksa her yeniden kurulum ikinci bir kayıt bırakırdı).
+        var previousToken: String?
         var appInstanceId: String?
         var userId: String?
         var attributes: [String: String] = [:]
@@ -28,6 +31,10 @@ public final class OnePushClient {
     private let lock = NSLock()
     private var state: State
     private var inFlight = false
+    /// Uçuş sırasında yeni bir `flush` istendi: bitince bir kez daha koşulur.
+    private var rerun = false
+    /// Durum her değiştiğinde artar; kayıt cevabı geldiğinde gönderilen hâlin hâlâ güncel olup olmadığı bununla anlaşılır.
+    private var revision = 0
 
     /// GA4 köprüsü: açılışta `one_push_open{push_id, push_turu, kampanya_id}` yazılır.
     /// Firebase adaptörü bunu `Analytics.logEvent` ile bağlar; çekirdek Firebase bilmez.
@@ -60,7 +67,13 @@ public final class OnePushClient {
 
     /// FCM token'ı. Misafir modunda uygulamanın mevcut `didReceiveRegistrationToken`
     /// işleyicisinden gelir; token ortaktır, sağlayıcılar yarışmaz (K12).
-    public func setPushToken(_ token: String) { mutate { $0.token = token } }
+    public func setPushToken(_ token: String) {
+        mutate {
+            if let old = $0.token, $0.previousToken == nil { $0.previousToken = old }
+            $0.token = token
+            if $0.previousToken == token { $0.previousToken = nil }
+        }
+    }
     public func setAppInstanceId(_ id: String) { mutate { $0.appInstanceId = id } }
     public func setUserId(_ id: String?) { mutate { $0.userId = id } }
     public func setUserAttribute(_ key: String, _ value: String?) {
@@ -87,7 +100,7 @@ public final class OnePushClient {
         let before = state
         change(&state)
         let changed = state != before
-        if changed { state.registrationPending = true; persistLocked() }
+        if changed { revision += 1; state.registrationPending = true; persistLocked() }
         lock.unlock()
         if changed { flush() }
     }
@@ -146,7 +159,8 @@ public final class OnePushClient {
     func registrationPayload() -> RegistrationPayload? {
         lock.withLock {
             guard let t = state.token else { return nil }
-            return RegistrationPayload(token: t, appInstanceId: state.appInstanceId, userId: state.userId,
+            return RegistrationPayload(token: t, previousToken: state.previousToken,
+                                       appInstanceId: state.appInstanceId, userId: state.userId,
                                        attributes: state.attributes, tags: state.tags,
                                        locale: deviceInfo.locale, timeZone: deviceInfo.timeZone,
                                        appVersion: deviceInfo.appVersion, osVersion: deviceInfo.osVersion,
@@ -156,18 +170,42 @@ public final class OnePushClient {
     }
 
     /// Önce bekleyen kayıt, sonra olay partileri. Başarısız parti kuyrukta kalır.
+    ///
+    /// İki yarış kapalı (27 Kas 2026, testle ölçüldü): (a) kayıt uçuştayken gelen değişiklik
+    /// eskiden kayboluyordu — cevap gelince "bekleyen kayıt yok" yazılıyor, yeni hâl hiç
+    /// gönderilmiyordu; artık yalnız gönderilen hâl hâlâ güncelse temizlenir. (b) uçuş sırasında
+    /// istenen `flush` eskiden düşüyordu; artık bitince bir kez daha koşulur.
     public func flush(completion: (() -> Void)? = nil) {
-        let shouldRun: Bool = lock.withLock { if inFlight { return false }; inFlight = true; return true }
+        let shouldRun: Bool = lock.withLock {
+            if inFlight { rerun = true; return false }
+            inFlight = true; return true
+        }
         guard shouldRun else { completion?(); return }
         let finish = { [weak self] in
-            self?.lock.withLock { self?.inFlight = false }
+            let again: Bool = self?.lock.withLock {
+                self?.inFlight = false
+                let a = self?.rerun ?? false
+                self?.rerun = false
+                return a
+            } ?? false
             completion?()
+            if again { self?.flush() }
         }
-        let pending = lock.withLock { state.registrationPending }
-        if pending, let payload = registrationPayload() {
-            transport.send(path: "register", method: "POST", body: payload.json(), headers: headers()) { [weak self] r in
+        let sent: (payload: RegistrationPayload, revision: Int)? = {
+            let rev: Int? = lock.withLock { state.registrationPending ? revision : nil }
+            guard let r = rev, let p = registrationPayload() else { return nil }
+            return (p, r)
+        }()
+        if let sent = sent {
+            transport.send(path: "register", method: "POST", body: sent.payload.json(), headers: headers()) { [weak self] r in
                 guard let self = self else { return }
-                if case .success = r { self.lock.withLock { self.state.registrationPending = false; self.persistLocked() } }
+                if case .success = r {
+                    self.lock.withLock {
+                        if self.revision == sent.revision { self.state.registrationPending = false }
+                        if self.state.previousToken == sent.payload.previousToken { self.state.previousToken = nil }
+                        self.persistLocked()
+                    }
+                }
                 else { self.config.logger?("One Push: kayıt gönderilemedi, yeniden denenecek") }
                 self.drain(finish)
             }

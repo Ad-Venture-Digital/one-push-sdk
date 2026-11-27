@@ -17,6 +17,8 @@
 | GA4 köprüsü `one_push_open` | `analyticsLogger` kancası; `OnePushFirebase.connect()` bağlar | aynı; `OnePushFirebase.connect(context)` | var |
 | Sessiz push ile kaldırma tespiti | — | — | 0.2 (sunucu tarafı) |
 | Kayıt gövdesi (`POST register`) | bölüm 5 alanları | bölüm 5 alanları | var |
+| Token değişimi (`previous_token`) | token değişince sunucunun bildiği son token bildirilir; onaylanınca bildirilmez; yeniden açılışta unutulmaz | aynı | 0.1.1 (sunucu eski kaydı yenisiyle değiştirir) |
+| Kayıt uçuştayken gelen değişiklik | kaybolmaz: cevap yalnız gönderilen hâl güncelse "bekleyen yok" yazar; uçuşta istenen flush bitince koşar | kaybolmaz (aynı kural; yürütücü sıraya koyar) | 0.1.1 |
 | Olay gövdesi (`POST event`) | `{events: [...]}` parti | aynı | var |
 
 ## Köprüler

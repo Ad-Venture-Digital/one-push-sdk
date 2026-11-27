@@ -7,9 +7,15 @@ final class FakeTransport: OnePushTransport {
     struct Call { let path: String; let method: String; let body: [String: Any]; let headers: [String: String] }
     var calls: [Call] = []
     var failNext = 0
+    /// `hold` açıkken cevap verilmez, bekletilir: isteğin UÇUŞTA olduğu an sınanır
+    /// (gerçek ağda cevap hemen gelmez; anında cevap veren sahte yarışı gizler).
+    var hold = false
+    private var held: [() -> Void] = []
+    func release() { let h = held; held = []; h.forEach { $0() } }
     func send(path: String, method: String, body: [String: Any], headers: [String: String],
               completion: @escaping (Result<[String: Any], TransportError>) -> Void) {
         calls.append(Call(path: path, method: method, body: body, headers: headers))
+        if hold { held.append { completion(.success(["ok": true])) }; return }
         if failNext > 0 { failNext -= 1; completion(.failure(.http(503))); return }
         completion(.success(["ok": true]))
     }
@@ -108,6 +114,60 @@ final class OnePushTests: XCTestCase {
         XCTAssertEqual(transport.paths(), ["POST register", "POST register"])
     }
 
+    func test_kayit_UCUSTAYKEN_gelen_degisiklik_KAYBOLMAZ() {
+        transport.hold = true
+        let c = makeClient(); c.setPushToken("tok1")          // ilk kayıt uçuşta
+        c.setPermission("granted")                              // cevap gelmeden değişiklik
+        XCTAssertEqual(transport.paths(), ["POST register"])
+        transport.hold = false
+        transport.release()                                     // ilk kayıt başarıyla döner
+        XCTAssertEqual(transport.paths(), ["POST register", "POST register"])
+        XCTAssertEqual(transport.calls.last?.body["permission"] as? String, "granted")
+        XCTAssertFalse(c.snapshot.registrationPending)
+    }
+
+    func test_token_degisince_ESKI_token_bildirilir_onaydan_sonra_bildirilmez() {
+        let c = makeClient(); c.setPushToken("tok1")
+        XCTAssertTrue(transport.calls[0].body["previous_token"] == nil)
+        c.setPushToken("tok2")
+        XCTAssertEqual(transport.calls.last?.body["token"] as? String, "tok2")
+        XCTAssertEqual(transport.calls.last?.body["previous_token"] as? String, "tok1")
+        c.addTag("vip")                                         // değişim onaylandı: artık bildirilmez
+        XCTAssertTrue(transport.calls.last?.body["previous_token"] == nil)
+        XCTAssertEqual(transport.calls.last?.body["token"] as? String, "tok2")
+    }
+
+    func test_token_degisimi_ONAYLANMADAN_yine_degisirse_sunucunun_BILDIGI_token_bildirilir() {
+        let c = makeClient(); c.setPushToken("tok1")
+        transport.failNext = 2
+        c.setPushToken("tok2")                                  // sunucuya ulaşmadı
+        c.setPushToken("tok3")                                  // sunucuya ulaşmadı
+        c.flush()
+        XCTAssertEqual(transport.calls.last?.body["token"] as? String, "tok3")
+        XCTAssertEqual(transport.calls.last?.body["previous_token"] as? String, "tok1")
+        XCTAssertFalse(c.snapshot.registrationPending)
+    }
+
+    func test_token_ESKISINE_donerse_kendini_eski_token_diye_bildirmez() {
+        let c = makeClient(); c.setPushToken("tok1")
+        transport.failNext = 1
+        c.setPushToken("tok2")                                  // sunucuya ulaşmadı
+        c.setPushToken("tok1")                                  // sunucunun bildiği token'a geri döndü
+        XCTAssertEqual(transport.calls.last?.body["token"] as? String, "tok1")
+        XCTAssertTrue(transport.calls.last?.body["previous_token"] == nil)
+    }
+
+    func test_eski_token_yeniden_acilista_UNUTULMAZ() {
+        transport.failNext = 1
+        var c = makeClient(); c.setPushToken("tok1")           // düşer: sunucu hiçbir şey bilmiyor
+        c.flush()                                                // tok1 onaylandı
+        transport.failNext = 1
+        c.setPushToken("tok2")                                  // düşer
+        c = makeClient()                                        // uygulama yeniden açıldı
+        c.flush()
+        XCTAssertEqual(transport.calls.last?.body["previous_token"] as? String, "tok1")
+    }
+
     // MARK: olaylar
     func test_bizim_olmayan_payload_DOKUNULMAZ_false_doner() {
         let c = makeClient(); c.setPushToken("t")
@@ -199,6 +259,18 @@ final class OnePushTests: XCTestCase {
         XCTAssertEqual(transport.paths(), ["POST register"])
     }
 
+    /// Liste ELLE tutuluyor (XCTest keşfi yok). Listeye yazılmayan test sessizce hiç koşmaz
+    /// (27 Kas 2026: dört yeni test yazıldı, koşucu "14 geçti" dedi). Bu test kaynaktaki
+    /// test sayısını listeyle karşılaştırır.
+    func test_LISTEDE_olmayan_test_YOK() {
+        guard let kaynak = try? String(contentsOfFile: #filePath, encoding: .utf8) else {
+            XCTAssertTrue(false, "kaynak okunamadı"); return
+        }
+        let tanim = kaynak.components(separatedBy: "\n")
+            .filter { $0.trimmingCharacters(in: .whitespaces).hasPrefix("func test_") }.count
+        XCTAssertEqual(tanim, OnePushTests.all.count)
+    }
+
     static let all: [(String, (OnePushTests) -> () -> Void)] = [
         ("test_payload_isareti_ve_aps_alert_yedegi", OnePushTests.test_payload_isareti_ve_aps_alert_yedegi),
         ("test_ortam_tespiti_debug_testflight_store", OnePushTests.test_ortam_tespiti_debug_testflight_store),
@@ -214,5 +286,11 @@ final class OnePushTests: XCTestCase {
         ("test_gonderim_dusunce_olaylar_kuyrukta_KALIR_sonra_bosalir", OnePushTests.test_gonderim_dusunce_olaylar_kuyrukta_KALIR_sonra_bosalir),
         ("test_durum_diske_yazilir_yeniden_acilinca_token_ve_kullanici_durur", OnePushTests.test_durum_diske_yazilir_yeniden_acilinca_token_ve_kullanici_durur),
         ("test_facade_start_olmadan_cokmez", OnePushTests.test_facade_start_olmadan_cokmez),
+        ("test_kayit_UCUSTAYKEN_gelen_degisiklik_KAYBOLMAZ", OnePushTests.test_kayit_UCUSTAYKEN_gelen_degisiklik_KAYBOLMAZ),
+        ("test_token_degisince_ESKI_token_bildirilir_onaydan_sonra_bildirilmez", OnePushTests.test_token_degisince_ESKI_token_bildirilir_onaydan_sonra_bildirilmez),
+        ("test_token_degisimi_ONAYLANMADAN_yine_degisirse_sunucunun_BILDIGI_token_bildirilir", OnePushTests.test_token_degisimi_ONAYLANMADAN_yine_degisirse_sunucunun_BILDIGI_token_bildirilir),
+        ("test_eski_token_yeniden_acilista_UNUTULMAZ", OnePushTests.test_eski_token_yeniden_acilista_UNUTULMAZ),
+        ("test_token_ESKISINE_donerse_kendini_eski_token_diye_bildirmez", OnePushTests.test_token_ESKISINE_donerse_kendini_eski_token_diye_bildirmez),
+        ("test_LISTEDE_olmayan_test_YOK", OnePushTests.test_LISTEDE_olmayan_test_YOK),
     ]
 }

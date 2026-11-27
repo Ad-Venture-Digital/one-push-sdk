@@ -2,6 +2,9 @@ import Foundation
 #if canImport(UserNotifications)
 import UserNotifications
 #endif
+#if canImport(UIKit)
+import UIKit
+#endif
 
 /// Ad Venture One Push — uygulamanın gördüğü yüzey (docs/ONE_PUSH_PLANI.md bölüm 4).
 /// Bütün çağrılar `start` sonrası geçerlidir; öncesinde sessizce yok sayılır ve
@@ -9,6 +12,7 @@ import UserNotifications
 public enum OnePush {
     private static let lock = NSLock()
     private static var shared: OnePushClient?
+    private static var foregroundObserver: NSObjectProtocol?
 
     public static var client: OnePushClient? { lock.withLock { shared } }
 
@@ -20,7 +24,25 @@ public enum OnePush {
                               storageDirectory: dir)
         lock.withLock { shared = c }
         c.flush()
+        observeForeground()
         return c
+    }
+
+    /// Uygulama öne geldiğinde izin durumu tazelenir ve bekleyen kuyruk gönderilir.
+    /// Sistem izin sorusu kapanınca da uygulama yeniden etkin olur; yani izin cevabı
+    /// bir sonraki açılışı beklemeden sunucuya ulaşır. Yalnız bildirim DİNLENİR:
+    /// delege ya da yöntem ele geçirilmez (misafir moduyla uyumlu, K12).
+    private static func observeForeground() {
+        #if canImport(UIKit) && canImport(UserNotifications) && !os(watchOS)
+        let already: Bool = lock.withLock { foregroundObserver != nil }
+        guard !already else { return }
+        let token = NotificationCenter.default.addObserver(
+            forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
+            refreshPermissionStatus()
+            client?.flush()
+        }
+        lock.withLock { foregroundObserver = token }
+        #endif
     }
 
     /// Testler ve adaptörler için: hazır bir istemciyi paylaşılan yap.

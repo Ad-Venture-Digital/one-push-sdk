@@ -1,4 +1,7 @@
 # Swift
+.build/
+.swiftpm/
+Package.resolved
 ios/.build/
 ios/*.xcodeproj
 ios/.swiftpm/

@@ -19,6 +19,8 @@ The core has **no Firebase dependency**. In **guest mode** (default) your existi
 
 ### iOS (Swift Package)
 
+Add the package by URL in Xcode (File > Add Package Dependencies): `https://github.com/Ad-Venture-Digital/one-push-sdk`. Products: `OnePush` (core) and, if your app already uses Firebase, `OnePushFirebase`. The root `Package.swift` exposes both; the packages under `ios/` and `ios-firebase/` are for development of the SDK itself.
+
 ```swift
 import OnePush
 
@@ -35,6 +37,25 @@ func userNotificationCenter(_ c: UNUserNotificationCenter, willPresent n: UNNoti
 func userNotificationCenter(_ c: UNUserNotificationCenter, didReceive r: UNNotificationResponse, ...) {
     if OnePush.didOpen(r) { return }   // ours
     // hand over to the other provider
+}
+```
+
+**Permission status.** The SDK reports the notification permission at start and every time the app becomes active. Dismissing the system permission prompt does not count as "becoming active" (measured on iOS 27), so call `OnePush.refreshPermissionStatus()` in your `requestAuthorization` completion handler; otherwise the answer reaches the server only on the next foreground.
+
+**Next to OneSignal 3.x (measured with 3.9.1, simulator, both SDKs installed).** Set your own `UNUserNotificationCenter` delegate before `OneSignal.initWithLaunchOptions`; OneSignal wraps it. For a notification that is not OneSignal's, OneSignal forwards to your delegate and does not call the completion handler itself, so you call it. For a OneSignal notification it calls your delegate and then calls the completion handler on its own: in `willPresent` do not call it for those (payload has `custom`), or you override OneSignal's decision. In `didReceive` always call it.
+
+```swift
+func userNotificationCenter(_ c: UNUserNotificationCenter, willPresent n: UNNotification,
+                            withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void) {
+    let info = n.request.content.userInfo
+    if OnePush.handle(info) { done([.banner, .list, .sound, .badge]); return }
+    if info["custom"] != nil { return }            // OneSignal's: it calls `done` itself
+    done([.banner, .list, .sound, .badge])
+}
+func userNotificationCenter(_ c: UNUserNotificationCenter, didReceive r: UNNotificationResponse,
+                            withCompletionHandler done: @escaping () -> Void) {
+    OnePush.didOpen(r)
+    done()
 }
 ```
 
@@ -97,6 +118,8 @@ One Push, [Ad Venture One](https://one.adventuredigital.com) üzerinden yönetil
 Çekirdek **Firebase'e bağımlı değildir**. **Misafir modunda** (varsayılan) mevcut Firebase işleyiciniz token'ı ve mesajı iletir; SDK bildirim delegesini ya da mesaj servisini ele geçirmez, bu yüzden geçiş döneminde başka bir push sağlayıcısıyla birlikte çalışır. Yönlendirme payload'dan: One mesajı `one_push_id` taşır; taşımayan bizim değildir ve dokunulmaz.
 
 Kurulum örnekleri yukarıdaki İngilizce bölümdedir (kod aynı). Gereksinimler: iOS 15+, Android 8 (API 26)+.
+
+iOS'ta paket depo adresiyle eklenir (Xcode > Add Package Dependencies): ürünler `OnePush` ve, uygulamada Firebase varsa, `OnePushFirebase`. İzin durumu başlangıçta ve uygulama her öne geldiğinde bildirilir; sistem izin sorusunun kapanması öne geliş sayılmadığı için (iOS 27'de ölçüldü) izin isteğinin tamamlanma bloğunda `OnePush.refreshPermissionStatus()` çağrılır. OneSignal 3.x ile yan yana kurulumun delege kuralları İngilizce bölümde, ölçülmüş haliyle yazılıdır.
 
 ### Firebase adaptörü (isteğe bağlı)
 

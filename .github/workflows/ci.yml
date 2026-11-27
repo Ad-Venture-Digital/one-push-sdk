@@ -32,6 +32,10 @@ jobs:
         run: |
           swift build
           swift run OnePushChecks
+      # Uygulamalar SDK'yi depo adresiyle ekler; SPM Package.swift'i yalniz KOKTE arar.
+      # Kok paket derlenmezse hicbir uygulama SDK'yi ekleyemez.
+      - name: Kok paket (adresle eklenen) derlenir
+        run: swift build
 
   android:
     name: Android cekirdegi (JUnit) + Firebase adaptoru

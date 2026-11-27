@@ -1,5 +1,8 @@
 import Foundation
 import MiniXCTest   // Xcode gelince: import XCTest
+#if canImport(UserNotifications)
+import UserNotifications
+#endif
 @testable import OnePush
 
 /// Sahte taşıma: çağrıları kaydeder, istenen cevabı verir (gerçeğin yüzeyi: path, method, body, headers).
@@ -259,6 +262,100 @@ final class OnePushTests: XCTestCase {
         XCTAssertEqual(transport.paths(), ["POST register"])
     }
 
+    // MARK: bildirim uzantısı (NSE)
+    #if canImport(UserNotifications)
+    private func istek(_ userInfo: [AnyHashable: Any]) -> UNNotificationRequest {
+        let c = UNMutableNotificationContent(); c.title = "B"; c.userInfo = userInfo
+        return UNNotificationRequest(identifier: "r1", content: c, trigger: nil)
+    }
+    private func bekle(_ sn: TimeInterval) { RunLoop.main.run(until: Date().addingTimeInterval(sn)) }
+    #endif
+
+    func test_uzanti_bizim_olmayan_bildirime_DOKUNMAZ() {
+        #if canImport(UserNotifications)
+        var cagri = 0
+        let bizim = OnePushNotificationService.process(istek(["custom": ["i": "onesignal"]]), appKey: "app_abc", bundleId: "com.x",
+            transport: transport, download: { _, done in done(nil, nil) }, timeout: 0.05) { _ in cagri += 1 }
+        bekle(0.15)
+        XCTAssertFalse(bizim); XCTAssertEqual(cagri, 0); XCTAssertTrue(transport.calls.isEmpty)
+        #endif
+    }
+
+    func test_uzanti_teslim_olayini_gonderir_icerigi_TAM_BIR_KEZ_teslim_eder() {
+        #if canImport(UserNotifications)
+        var cagri = 0
+        let bizim = OnePushNotificationService.process(istek(["one_push_id": "kmp_1:7"]), appKey: "app_abc", bundleId: "com.x",
+            transport: transport, download: { _, done in done(nil, nil) }, timeout: 0.05) { _ in cagri += 1 }
+        bekle(0.2)                                             // iş bitti VE emniyet süresi doldu
+        XCTAssertTrue(bizim)
+        XCTAssertEqual(cagri, 1)
+        XCTAssertEqual(transport.paths(), ["POST event"])
+        let call = transport.calls[0]
+        XCTAssertEqual(call.headers["X-One-App-Key"], "app_abc")
+        XCTAssertEqual(call.headers["X-One-Bundle-Id"], "com.x")
+        XCTAssertTrue(call.headers["X-One-Device-Token"] == nil)   // uzantı token'ı bilmez: sunucu push_id'den bulur
+        let e = (call.body["events"] as? [[String: Any]])?.first
+        XCTAssertEqual(e?["type"] as? String, "delivered")
+        XCTAssertEqual(e?["push_id"] as? String, "kmp_1:7")
+        #endif
+    }
+
+    func test_uzanti_is_bitince_SUREYI_BEKLEMEDEN_teslim_eder() {
+        #if canImport(UserNotifications)
+        var cagri = 0
+        OnePushNotificationService.process(istek(["one_push_id": "p1"]), appKey: "app_abc", bundleId: "com.x",
+            transport: transport, download: { _, done in done(nil, nil) }, timeout: 30) { _ in cagri += 1 }
+        bekle(0.15)                                            // emniyet süresi (30 sn) dolmadı
+        XCTAssertEqual(cagri, 1)                               // bildirim 30 sn bekletilmez
+        #endif
+    }
+
+    func test_uzanti_sunucu_CEVAP_VERMESE_de_sure_dolunca_icerigi_teslim_eder() {
+        #if canImport(UserNotifications)
+        transport.hold = true                                   // sunucu cevap vermiyor
+        var cagri = 0
+        OnePushNotificationService.process(istek(["one_push_id": "p1"]), appKey: "app_abc", bundleId: "com.x",
+            transport: transport, download: { _, done in done(nil, nil) }, timeout: 0.05) { _ in cagri += 1 }
+        XCTAssertEqual(cagri, 0)
+        bekle(0.15)
+        XCTAssertEqual(cagri, 1)                                // bildirim sunucuyu beklerken kaybolmaz
+        transport.hold = false; transport.release(); bekle(0.1)  // cevap SONRADAN gelir
+        XCTAssertEqual(cagri, 1)                                // ikinci kez teslim edilmez
+        #endif
+    }
+
+    func test_uzanti_UYGULAMANIN_paketini_bulur_kendi_kimligini_degil() {
+        #if canImport(UserNotifications)
+        // Uygulama.app/PlugIns/Uzanti.appex yerleşimi (iOS düzeni: Info.plist paketin kökünde)
+        let app = dir.appendingPathComponent("Uygulama.app"), ext = app.appendingPathComponent("PlugIns/Uzanti.appex")
+        try? FileManager.default.createDirectory(at: ext, withIntermediateDirectories: true)
+        func plist(_ d: [String: Any], _ u: URL) {
+            try? PropertyListSerialization.data(fromPropertyList: d, format: .xml, options: 0).write(to: u.appendingPathComponent("Info.plist"))
+        }
+        plist(["CFBundleIdentifier": "com.x.app", "OnePushAppKey": "opk_test"], app)
+        plist(["CFBundleIdentifier": "com.x.app.Uzanti"], ext)
+        guard let uzanti = Bundle(url: ext) else { XCTAssertTrue(false, "uzantı paketi açılamadı"); return }
+        XCTAssertEqual(uzanti.bundleIdentifier, "com.x.app.Uzanti")
+        let ev = OnePushNotificationService.hostBundle(of: uzanti)
+        XCTAssertEqual(ev.bundleIdentifier, "com.x.app")
+        XCTAssertEqual(ev.object(forInfoDictionaryKey: "OnePushAppKey") as? String, "opk_test")
+        // Uzantı olmayan pakette kendisi döner
+        guard let uyg = Bundle(url: app) else { XCTAssertTrue(false, "uygulama paketi açılamadı"); return }
+        XCTAssertEqual(OnePushNotificationService.hostBundle(of: uyg).bundleIdentifier, "com.x.app")
+        #endif
+    }
+
+    func test_uzanti_gorsel_uzantisi_adresten_yoksa_icerik_turunden() {
+        #if canImport(UserNotifications)
+        let f = OnePushNotificationService.attachmentExtension
+        XCTAssertEqual(f(URL(string: "https://cdn.x/a/b.PNG")!, nil), "png")
+        XCTAssertEqual(f(URL(string: "https://cdn.x/gorsel?id=5")!, "image/jpeg"), "jpg")
+        XCTAssertEqual(f(URL(string: "https://cdn.x/gorsel.webp")!, "image/png"), "png")   // tanınmayan uzantı: türe bakılır
+        XCTAssertTrue(f(URL(string: "https://cdn.x/gorsel")!, "text/html") == nil)          // görsel değil: ek kurulmaz
+        XCTAssertTrue(f(URL(string: "https://cdn.x/gorsel")!, nil) == nil)
+        #endif
+    }
+
     /// Liste ELLE tutuluyor (XCTest keşfi yok). Listeye yazılmayan test sessizce hiç koşmaz
     /// (27 Kas 2026: dört yeni test yazıldı, koşucu "14 geçti" dedi). Bu test kaynaktaki
     /// test sayısını listeyle karşılaştırır.
@@ -292,5 +389,11 @@ final class OnePushTests: XCTestCase {
         ("test_eski_token_yeniden_acilista_UNUTULMAZ", OnePushTests.test_eski_token_yeniden_acilista_UNUTULMAZ),
         ("test_token_ESKISINE_donerse_kendini_eski_token_diye_bildirmez", OnePushTests.test_token_ESKISINE_donerse_kendini_eski_token_diye_bildirmez),
         ("test_LISTEDE_olmayan_test_YOK", OnePushTests.test_LISTEDE_olmayan_test_YOK),
+        ("test_uzanti_bizim_olmayan_bildirime_DOKUNMAZ", OnePushTests.test_uzanti_bizim_olmayan_bildirime_DOKUNMAZ),
+        ("test_uzanti_UYGULAMANIN_paketini_bulur_kendi_kimligini_degil", OnePushTests.test_uzanti_UYGULAMANIN_paketini_bulur_kendi_kimligini_degil),
+        ("test_uzanti_teslim_olayini_gonderir_icerigi_TAM_BIR_KEZ_teslim_eder", OnePushTests.test_uzanti_teslim_olayini_gonderir_icerigi_TAM_BIR_KEZ_teslim_eder),
+        ("test_uzanti_sunucu_CEVAP_VERMESE_de_sure_dolunca_icerigi_teslim_eder", OnePushTests.test_uzanti_sunucu_CEVAP_VERMESE_de_sure_dolunca_icerigi_teslim_eder),
+        ("test_uzanti_is_bitince_SUREYI_BEKLEMEDEN_teslim_eder", OnePushTests.test_uzanti_is_bitince_SUREYI_BEKLEMEDEN_teslim_eder),
+        ("test_uzanti_gorsel_uzantisi_adresten_yoksa_icerik_turunden", OnePushTests.test_uzanti_gorsel_uzantisi_adresten_yoksa_icerik_turunden),
     ]
 }

@@ -35,10 +35,11 @@ final class OnePushTests: XCTestCase {
         transport = FakeTransport()
     }
 
-    func makeClient(consent: Bool = true, env: OnePushEnvironment = .testFlight) -> OnePushClient {
+    func makeClient(consent: Bool = true, env: OnePushEnvironment = .testFlight,
+                    appVersion: String = "1.2 (34)", locale: String = "tr_TR") -> OnePushClient {
         let cfg = OnePushConfig(appKey: "app_abc", environment: env, attributionWindow: 3600)
-        let info = DeviceInfo(appVersion: "1.2 (34)", osVersion: "17.1.0", deviceModel: "iPhone15,2",
-                              locale: "tr_TR", timeZone: "Europe/Istanbul")
+        let info = DeviceInfo(appVersion: appVersion, osVersion: "17.1.0", deviceModel: "iPhone15,2",
+                              locale: locale, timeZone: "Europe/Istanbul")
         let c = OnePushClient(config: cfg, transport: transport, storageDirectory: dir, deviceInfo: info,
                               environment: env, bundleId: "com.lumvio.app", now: { self.clock })
         if !consent { c.setConsent(false) }
@@ -262,6 +263,48 @@ final class OnePushTests: XCTestCase {
         XCTAssertEqual(transport.paths(), ["POST register"])
     }
 
+    // MARK: cihaz bilgisi değişimi
+    func test_token_AYNIYKEN_surum_ya_da_dil_degisirse_YENIDEN_kayit_gider_degismezse_GITMEZ() {
+        var c = makeClient(); c.setPushToken("tok1")
+        XCTAssertEqual(transport.paths(), ["POST register"])
+        c = makeClient(); c.flush()                              // yeniden açılış, hiçbir şey değişmedi
+        XCTAssertEqual(transport.paths(), ["POST register"])    // gereksiz kayıt YOK
+        c = makeClient(appVersion: "1.3 (40)"); c.flush()        // uygulama güncellendi, token aynı
+        XCTAssertEqual(transport.paths(), ["POST register", "POST register"])
+        XCTAssertEqual(transport.calls.last?.body["app_version"] as? String, "1.3 (40)")
+        XCTAssertTrue(transport.calls.last?.body["previous_token"] == nil)
+        c.flush(); c = makeClient(appVersion: "1.3 (40)"); c.flush()
+        XCTAssertEqual(transport.paths().count, 2)              // aynı bilgi bir kez gider
+        c = makeClient(appVersion: "1.3 (40)", locale: "en_US"); c.flush()
+        XCTAssertEqual(transport.calls.last?.body["locale"] as? String, "en_US")
+        XCTAssertEqual(transport.paths().count, 3)
+    }
+
+    func test_token_degisimi_onaylaninca_IKINCI_kayit_URETMEZ() {
+        let c = makeClient(); c.setPushToken("tok1"); c.setPushToken("tok2")
+        XCTAssertEqual(transport.paths().count, 2)
+        c.flush(); c.flush()                                     // eski token alanı düştü diye yeniden kayıt gitmez
+        XCTAssertEqual(transport.paths().count, 2)
+    }
+
+    func test_cihaz_bilgisi_degisimi_sunucuya_ULASMADIYSA_sonraki_acilista_yeniden_denenir() {
+        var c = makeClient(); c.setPushToken("tok1")
+        transport.failNext = 1
+        c = makeClient(appVersion: "1.3 (40)"); c.flush()        // düşer
+        c = makeClient(appVersion: "1.3 (40)"); c.flush()        // yeniden dener
+        XCTAssertEqual(transport.paths().count, 3)
+        XCTAssertEqual(transport.calls.last?.body["app_version"] as? String, "1.3 (40)")
+        c.flush()
+        XCTAssertEqual(transport.paths().count, 3)
+    }
+
+    func test_ONAY_KAPALIYKEN_cihaz_bilgisi_degisse_de_kayit_GITMEZ() {
+        var c = makeClient(); c.setPushToken("tok1"); c.setConsent(false)      // kayıt sunucudan silindi
+        let once = transport.paths().count
+        c = makeClient(appVersion: "1.3 (40)"); c.flush()
+        XCTAssertEqual(transport.paths().count, once)           // silinen kayıt geri DOĞMAZ (K7)
+    }
+
     // MARK: bildirim uzantısı (NSE)
     #if canImport(UserNotifications)
     private func istek(_ userInfo: [AnyHashable: Any]) -> UNNotificationRequest {
@@ -389,6 +432,10 @@ final class OnePushTests: XCTestCase {
         ("test_eski_token_yeniden_acilista_UNUTULMAZ", OnePushTests.test_eski_token_yeniden_acilista_UNUTULMAZ),
         ("test_token_ESKISINE_donerse_kendini_eski_token_diye_bildirmez", OnePushTests.test_token_ESKISINE_donerse_kendini_eski_token_diye_bildirmez),
         ("test_LISTEDE_olmayan_test_YOK", OnePushTests.test_LISTEDE_olmayan_test_YOK),
+        ("test_token_AYNIYKEN_surum_ya_da_dil_degisirse_YENIDEN_kayit_gider_degismezse_GITMEZ", OnePushTests.test_token_AYNIYKEN_surum_ya_da_dil_degisirse_YENIDEN_kayit_gider_degismezse_GITMEZ),
+        ("test_cihaz_bilgisi_degisimi_sunucuya_ULASMADIYSA_sonraki_acilista_yeniden_denenir", OnePushTests.test_cihaz_bilgisi_degisimi_sunucuya_ULASMADIYSA_sonraki_acilista_yeniden_denenir),
+        ("test_ONAY_KAPALIYKEN_cihaz_bilgisi_degisse_de_kayit_GITMEZ", OnePushTests.test_ONAY_KAPALIYKEN_cihaz_bilgisi_degisse_de_kayit_GITMEZ),
+        ("test_token_degisimi_onaylaninca_IKINCI_kayit_URETMEZ", OnePushTests.test_token_degisimi_onaylaninca_IKINCI_kayit_URETMEZ),
         ("test_uzanti_bizim_olmayan_bildirime_DOKUNMAZ", OnePushTests.test_uzanti_bizim_olmayan_bildirime_DOKUNMAZ),
         ("test_uzanti_UYGULAMANIN_paketini_bulur_kendi_kimligini_degil", OnePushTests.test_uzanti_UYGULAMANIN_paketini_bulur_kendi_kimligini_degil),
         ("test_uzanti_teslim_olayini_gonderir_icerigi_TAM_BIR_KEZ_teslim_eder", OnePushTests.test_uzanti_teslim_olayini_gonderir_icerigi_TAM_BIR_KEZ_teslim_eder),

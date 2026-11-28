@@ -45,10 +45,11 @@ class OnePushClientTest {
         transport = FakeTransport()
     }
 
-    private fun client(env: OnePushEnvironment = OnePushEnvironment.TEST, executor: Executor = direct): OnePushClient = OnePushClient(
+    private fun client(env: OnePushEnvironment = OnePushEnvironment.TEST, executor: Executor = direct,
+                       appVersion: String = "1.2 (34)", locale: String = "tr_TR"): OnePushClient = OnePushClient(
         config = OnePushConfig(appKey = "app_abc", environment = env, attributionWindowMs = 3_600_000),
         transport = transport, storageDir = dir,
-        device = DeviceInfo("1.2 (34)", "14", "Samsung SM-S911B", "tr_TR", "Europe/Istanbul"),
+        device = DeviceInfo(appVersion, "14", "Samsung SM-S911B", locale, "Europe/Istanbul"),
         environment = env, bundleId = "com.lumvio.app", now = { clock }, executor = executor,
     )
 
@@ -222,5 +223,43 @@ class OnePushClientTest {
         c.setPushToken("tok2")                                  // düşer
         c = client(); c.flush()                                 // uygulama yeniden açıldı
         assertEquals("tok1", transport.calls.last().body.getString("previous_token"))
+    }
+
+    @Test fun token_AYNIYKEN_surum_ya_da_dil_degisirse_YENIDEN_kayit_gider_degismezse_GITMEZ() {
+        var c = client(); c.setPushToken("tok1")
+        assertEquals(1, transport.calls.size)
+        c = client(); c.flush()                                  // yeniden açılış, hiçbir şey değişmedi
+        assertEquals(1, transport.calls.size)
+        c = client(appVersion = "1.3 (40)"); c.flush()           // uygulama güncellendi, token aynı
+        assertEquals(2, transport.calls.size)
+        assertEquals("1.3 (40)", transport.calls.last().body.getString("app_version"))
+        c.flush(); c = client(appVersion = "1.3 (40)"); c.flush()
+        assertEquals(2, transport.calls.size)
+        c = client(appVersion = "1.3 (40)", locale = "en_US"); c.flush()
+        assertEquals(3, transport.calls.size)
+        assertEquals("en_US", transport.calls.last().body.getString("locale"))
+    }
+
+    @Test fun cihaz_bilgisi_degisimi_sunucuya_ULASMADIYSA_sonraki_acilista_yeniden_denenir() {
+        var c = client(); c.setPushToken("tok1")
+        transport.failNext = 1
+        c = client(appVersion = "1.3 (40)"); c.flush()           // düşer
+        c = client(appVersion = "1.3 (40)"); c.flush()
+        assertEquals(3, transport.calls.size)
+        c.flush(); assertEquals(3, transport.calls.size)
+    }
+
+    @Test fun ONAY_KAPALIYKEN_cihaz_bilgisi_degisse_de_kayit_GITMEZ() {
+        var c = client(); c.setPushToken("tok1"); c.setConsent(false)
+        val once = transport.calls.size
+        c = client(appVersion = "1.3 (40)"); c.flush()
+        assertEquals(once, transport.calls.size)                 // silinen kayıt geri DOĞMAZ (K7)
+    }
+
+    @Test fun token_degisimi_onaylaninca_IKINCI_kayit_URETMEZ() {
+        val c = client(); c.setPushToken("tok1"); c.setPushToken("tok2")
+        assertEquals(2, transport.calls.size)
+        c.flush(); c.flush()
+        assertEquals(2, transport.calls.size)
     }
 }

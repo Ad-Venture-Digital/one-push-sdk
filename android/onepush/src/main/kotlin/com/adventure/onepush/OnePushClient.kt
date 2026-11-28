@@ -34,6 +34,9 @@ class OnePushClient(
         var lastOpenedPushId: String? = null,
         var lastOpenedAtMs: Long? = null,
         var registrationPending: Boolean = false,
+        /** Sunucuya en son BAŞARIYLA giden kayıt gövdesinin özeti: token aynıyken sürüm, işletim sistemi, dil ya da
+         *  saat dilimi değişirse özet tutmaz ve kayıt yeniden gider (eskiden sunucu eski sürümü göstermeye devam ediyordu). */
+        var lastSentDigest: String? = null,
     )
 
     private val stateFile = File(storageDir.apply { mkdirs() }, "state.json")
@@ -142,14 +145,19 @@ class OnePushClient(
         // Kayıt uçuştayken gelen değişiklik eskiden KAYBOLUYORDU (27 Kas 2026, testle ölçüldü): cevap gelince
         // "bekleyen kayıt yok" yazılıyor, sırada bekleyen flush hiçbir şey göndermiyordu. Artık yalnız
         // gönderilen hâl hâlâ güncelse temizlenir.
-        val sentRevision = synchronized(lock) { if (state.registrationPending) revision else null }
+        val payload = registrationPayload()
+        val digest = payload?.digest()
+        // Onay kapalıyken kayıt sunucudan silinmiştir (K7): cihaz bilgisi değişti diye geri doğmaz.
+        val sentRevision = synchronized(lock) {
+            if (state.registrationPending || (state.consent && payload != null && state.lastSentDigest != digest)) revision else null
+        }
         if (sentRevision != null) {
-            val payload = registrationPayload()
             if (payload != null) {
                 when (transport.send("register", "POST", payload.toJson(), headers())) {
                     is TransportResult.Success -> synchronized(lock) {
                         if (revision == sentRevision) state.registrationPending = false
                         if (state.previousToken == payload.previousToken) state.previousToken = null
+                        state.lastSentDigest = digest
                         persistLocked()
                     }
                     is TransportResult.Failure -> config.logger?.invoke("One Push: kayıt gönderilemedi, yeniden denenecek")
@@ -176,7 +184,7 @@ class OnePushClient(
         put("attributes", JSONObject(state.attributes as Map<*, *>)); put("tags", JSONArray(state.tags))
         put("consent", state.consent); put("permission", state.permission)
         put("last_opened_push_id", state.lastOpenedPushId); put("last_opened_at", state.lastOpenedAtMs)
-        put("registration_pending", state.registrationPending)
+        put("registration_pending", state.registrationPending); put("last_sent_digest", state.lastSentDigest)
     }.toString()
 
     private fun persistLocked() {
@@ -199,6 +207,7 @@ class OnePushClient(
             lastOpenedPushId = o.nullStr("last_opened_push_id"),
             lastOpenedAtMs = if (o.isNull("last_opened_at")) null else o.getLong("last_opened_at"),
             registrationPending = o.optBoolean("registration_pending", false),
+            lastSentDigest = o.nullStr("last_sent_digest"),
         )
     }.getOrElse { State() }
 }

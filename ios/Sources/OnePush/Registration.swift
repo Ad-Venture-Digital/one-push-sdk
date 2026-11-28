@@ -32,6 +32,17 @@ struct RegistrationPayload: Equatable {
         if let u = userId { d["user_id"] = u }
         return d
     }
+
+    /// Gövdenin kararlı özeti (anahtarlar sıralı). `previous_token` özete GİRMEZ: o alan değişim
+    /// onaylanınca kendiliğinden düşer; özete girseydi her token değişimi ikinci bir kayıt üretirdi.
+    func digest() -> String {
+        var d = json()
+        d.removeValue(forKey: "previous_token")
+        guard let data = try? JSONSerialization.data(withJSONObject: d, options: [.sortedKeys]) else { return "" }
+        var h: UInt64 = 0xcbf29ce484222325            // FNV-1a 64: kriptografik değil, değişim tespiti için
+        for b in data { h ^= UInt64(b); h = h &* 0x100000001b3 }
+        return String(h, radix: 16)
+    }
 }
 
 /// Uygulama ve cihaz bilgisi okuyucusu; iOS dışı derlemede makul değerler.

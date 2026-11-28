@@ -39,4 +39,14 @@ data class RegistrationPayload(
         put("environment", environment.wire); put("consent", consent)
         put("permission", permission); put("sdk_version", ONE_PUSH_SDK_VERSION)
     }
+
+    /** Gövdenin kararlı özeti (anahtarlar sıralı). `previous_token` özete GİRMEZ: o alan değişim onaylanınca
+     *  kendiliğinden düşer; özete girseydi her token değişimi ikinci bir kayıt üretirdi. */
+    fun digest(): String {
+        val j = toJson().apply { remove("previous_token") }
+        val duz = j.keys().asSequence().sorted().joinToString(";") { k -> k + "=" + j.get(k).toString() }
+        var h = -0x340d631b7bdddcdbL                            // FNV-1a 64: değişim tespiti için, kriptografik değil
+        for (b in duz.toByteArray(Charsets.UTF_8)) { h = h xor (b.toLong() and 0xff); h *= 0x100000001b3L }
+        return java.lang.Long.toHexString(h)
+    }
 }

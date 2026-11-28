@@ -1,6 +1,6 @@
 package com.adventure.onepush
 
-const val ONE_PUSH_SDK_VERSION = "0.1.1"
+const val ONE_PUSH_SDK_VERSION = "0.1.2"
 
 /** Gönderimde seçilebilen hedef ortam; SDK ortamı KENDİSİ bildirir (K16/K26). */
 enum class OnePushEnvironment(val wire: String) {

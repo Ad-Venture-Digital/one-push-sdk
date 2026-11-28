@@ -18,6 +18,8 @@
 | Sessiz push ile kaldırma tespiti | — | — | 0.2 (sunucu tarafı) |
 | Kayıt gövdesi (`POST register`) | bölüm 5 alanları | bölüm 5 alanları | var |
 | Token değişimi (`previous_token`) | token değişince sunucunun bildiği son token bildirilir; onaylanınca bildirilmez; yeniden açılışta unutulmaz | aynı | 0.1.1 (sunucu eski kaydı yenisiyle değiştirir) |
+| Cihaz bilgisi değişimi | token aynıyken uygulama sürümü, işletim sistemi, dil ya da saat dilimi değişirse kayıt yeniden gider (son gönderilen gövdenin özeti saklanır); değişmediyse gitmez; onay kapalıyken gitmez | aynı | 0.1.2 |
+| Bildirim uzantısı (iOS) | içerik tam bir kez teslim edilir; başlıktaki paket kimliği UYGULAMANINKİ; `hostAppKey` anahtarı uygulamanın Info.plist'inden okur; uzantısız görsel adresinde içerik türünden uzantı | — | 0.1.2 |
 | Kayıt uçuştayken gelen değişiklik | kaybolmaz: cevap yalnız gönderilen hâl güncelse "bekleyen yok" yazar; uçuşta istenen flush bitince koşar | kaybolmaz (aynı kural; yürütücü sıraya koyar) | 0.1.1 |
 | Olay gövdesi (`POST event`) | `{events: [...]}` parti | aynı | var |
 

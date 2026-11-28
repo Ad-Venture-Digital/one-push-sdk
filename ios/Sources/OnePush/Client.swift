@@ -17,6 +17,11 @@ public final class OnePushClient {
         var lastOpenedPushId: String?
         var lastOpenedAt: Date?
         var registrationPending: Bool = false
+        /// Sunucuya en son BAŞARIYLA giden kayıt gövdesinin özeti. Token aynıyken uygulama sürümü,
+        /// işletim sistemi, dil ya da saat dilimi değişirse gövde değişir; özet tutmadığında kayıt
+        /// yeniden gider. Eskiden kayıt yalnız durum (token, kullanıcı, etiket…) değişince gidiyordu
+        /// ve sunucu güncellenen uygulamanın eski sürümünü göstermeye devam ediyordu (28 Kas 2026).
+        var lastSentDigest: String?
     }
 
     public let config: OnePushConfig
@@ -191,10 +196,15 @@ public final class OnePushClient {
             completion?()
             if again { self?.flush() }
         }
-        let sent: (payload: RegistrationPayload, revision: Int)? = {
-            let rev: Int? = lock.withLock { state.registrationPending ? revision : nil }
-            guard let r = rev, let p = registrationPayload() else { return nil }
-            return (p, r)
+        let sent: (payload: RegistrationPayload, revision: Int, digest: String)? = {
+            guard let p = registrationPayload() else { return nil }
+            let d = p.digest()
+            // Onay kapalıyken kayıt sunucudan silinmiştir (K7): cihaz bilgisi değişti diye geri doğmaz.
+            let rev: Int? = lock.withLock {
+                (state.registrationPending || (state.consent && state.lastSentDigest != d)) ? revision : nil
+            }
+            guard let r = rev else { return nil }
+            return (p, r, d)
         }()
         if let sent = sent {
             transport.send(path: "register", method: "POST", body: sent.payload.json(), headers: headers()) { [weak self] r in
@@ -203,6 +213,7 @@ public final class OnePushClient {
                     self.lock.withLock {
                         if self.revision == sent.revision { self.state.registrationPending = false }
                         if self.state.previousToken == sent.payload.previousToken { self.state.previousToken = nil }
+                        self.state.lastSentDigest = sent.digest
                         self.persistLocked()
                     }
                 }

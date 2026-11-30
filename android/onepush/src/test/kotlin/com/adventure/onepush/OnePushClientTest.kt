@@ -46,8 +46,9 @@ class OnePushClientTest {
     }
 
     private fun client(env: OnePushEnvironment = OnePushEnvironment.TEST, executor: Executor = direct,
-                       appVersion: String = "1.2 (34)", locale: String = "tr_TR"): OnePushClient = OnePushClient(
-        config = OnePushConfig(appKey = "app_abc", environment = env, attributionWindowMs = 3_600_000),
+                       appVersion: String = "1.2 (34)", locale: String = "tr_TR",
+                       screens: List<OnePushScreen> = emptyList()): OnePushClient = OnePushClient(
+        config = OnePushConfig(appKey = "app_abc", environment = env, attributionWindowMs = 3_600_000, screens = screens),
         transport = transport, storageDir = dir,
         device = DeviceInfo(appVersion, "14", "Samsung SM-S911B", locale, "Europe/Istanbul"),
         environment = env, bundleId = "com.lumvio.app", now = { clock }, executor = executor,
@@ -268,5 +269,91 @@ class OnePushClientTest {
         assertEquals(2, transport.calls.size)
         c.flush(); c.flush()
         assertEquals(2, transport.calls.size)
+    }
+
+    // ---- ekranlar ve bağlantı (0.3.0)
+    private val ekranlar = listOf(OnePushScreen("home", "Ana sayfa", "app://home"), OnePushScreen("product", "Ürün", "app://urun/{deger}"),
+        OnePushScreen("campaign", "Kampanya", "https://s.com/k/{deger}/detay?x=1"))
+
+    @Test fun ekranlar_kayitla_gider_BOS_liste_alani_YAZMAZ_liste_degisince_yeniden_kayit() {
+        var c = client(); c.setPushToken("t1")
+        assertFalse(transport.calls.last().body.has("screens"))              // bildirmeyen uygulama paneldeki listeyi değiştirmez
+        assertEquals("0.3.0", transport.calls.last().body.getString("sdk_version"))
+        c = client(screens = ekranlar); c.flush()                            // uygulama güncellendi: ekran bildiriyor
+        assertEquals(listOf("POST register", "POST register"), transport.paths())
+        val giden = transport.calls.last().body.getJSONArray("screens")
+        assertEquals(3, giden.length())
+        assertEquals("product", giden.getJSONObject(1).getString("key"))
+        assertEquals("Ürün", giden.getJSONObject(1).getString("title"))
+        assertEquals("app://urun/{deger}", giden.getJSONObject(1).getString("link"))
+        assertEquals("1.2 (34)", transport.calls.last().body.getString("app_version"))
+        client(screens = ekranlar).flush()                                   // aynı liste: yeniden gitmez
+        assertEquals(2, transport.calls.size)
+        client(screens = ekranlar.take(2)).flush()                           // liste değişti
+        assertEquals(3, transport.calls.size)
+        assertEquals(2, transport.calls.last().body.getJSONArray("screens").length())
+    }
+
+    @Test fun ekran_eslesmesi_degeri_ayiklar_GUVENSIZ_degeri_ve_baska_adresi_ESLESTIRMEZ() {
+        val ana = ekranlar[0]; val urun = ekranlar[1]; val kamp = ekranlar[2]
+        assertEquals("", ana.valueFor("app://home"))
+        assertNull(ana.valueFor("app://home/")); assertNull(ana.valueFor("APP://home"))
+        assertEquals("123", urun.valueFor("app://urun/123"))
+        assertEquals("a.b-c_d~9", urun.valueFor("app://urun/a.b-c_d~9"))
+        assertEquals(120, urun.valueFor("app://urun/" + "x".repeat(120))!!.length)
+        for (kotu in listOf("app://urun/", "app://urun/" + "x".repeat(121), "app://urun/1?x=1", "app://urun/1/2", "app://urun/1&a=b",
+            "app://urun/1 2", "app://urun/ş", "app://urun/{deger}", "app://baska/1", "xyz://urun/123", "")) assertNull(kotu, urun.valueFor(kotu))
+        assertEquals("yaz", kamp.valueFor("https://s.com/k/yaz/detay?x=1"))
+        assertNull(kamp.valueFor("https://s.com/k/yaz/detay")); assertNull(kamp.valueFor("https://s.com/k//detay?x=1"))
+        val ust = OnePushScreen("u", "Ü", "app://ab{deger}b")                 // yer tutucunun iki yanı üst üste binemez
+        assertNull(ust.valueFor("app://ab")); assertNull(ust.valueFor("app://abb")); assertNull(ust.valueFor("app://abxc"))
+        assertEquals("x", ust.valueFor("app://abxb"))
+    }
+
+    @Test fun izleme_alanlari_AYIKLANIR_oteki_sorgu_ve_kare_KORUNUR() {
+        val iz = "adjust_t=abc123&adjust_campaign=Yaz%20%28kmp_1%29&adjust_adgroup=tr%2FB&adjust_creative=govde"
+        assertEquals("app://home", OnePushLinks.stripTracking("app://home?$iz"))
+        assertEquals("app://urun/1?renk=mavi#ust", OnePushLinks.stripTracking("app://urun/1?renk=mavi&$iz#ust"))
+        assertEquals("https://s.com/k/yaz/detay?x=1", OnePushLinks.stripTracking("https://s.com/k/yaz/detay?x=1&$iz"))
+        assertEquals("app://home", OnePushLinks.stripTracking("app://home"))
+        assertEquals("app://home#adjust_t=1", OnePushLinks.stripTracking("app://home#adjust_t=1"))
+        assertEquals("app://home?xadjust_t=1&deger=adjust_t", OnePushLinks.stripTracking("app://home?xadjust_t=1&deger=adjust_t"))
+    }
+
+    @Test fun baglanti_kancasi_EKRANI_degeri_ve_TAM_baglantiyi_verir_alindi_olayinda_CAGRILMAZ() {
+        val c = client(screens = ekranlar); c.setPushToken("t1")
+        val gelen = ArrayList<OnePushLink>()
+        c.onLink = { gelen.add(it) }
+        val iz = "adjust_t=abc123&adjust_campaign=K%20%28k1%29&adjust_adgroup=tr&adjust_creative=govde"
+        val urun = mapOf("one_push_id" to "p1", "one_deeplink" to "app://urun/42?$iz")
+        assertTrue(c.handle(urun, opened = false)); assertEquals(0, gelen.size)
+        assertTrue(c.handle(urun, opened = true))
+        assertEquals("product", gelen.last().screen?.key); assertEquals("42", gelen.last().value)
+        assertEquals("app://urun/42?$iz", gelen.last().url)                  // atıf SDK'sına giden tam bağlantı
+        c.handle(mapOf("one_push_id" to "p2", "one_deeplink" to "app://home"), opened = true)
+        assertEquals("home", gelen.last().screen?.key); assertNull(gelen.last().value)
+        c.handle(mapOf("one_push_id" to "p3", "one_deeplink" to "https://baska.com/x"), opened = true)
+        assertNull(gelen.last().screen); assertEquals("https://baska.com/x", gelen.last().url)   // bildirilmemiş adres: bağlantı yine verilir
+        assertEquals(3, gelen.size)
+        assertEquals("42", c.linkFor(urun)?.value)                           // kancasız okuma aynı sonucu verir
+        assertNull(c.linkFor(mapOf("x" to "y"))); assertNull(c.linkFor(mapOf("one_push_id" to "p4")))
+    }
+
+    @Test fun baglanti_kancasi_BAGLANTISIZ_bildirimde_cagrilmaz_ONAY_KAPALIYKEN_de_cagrilir() {
+        var c = client(screens = ekranlar); c.setPushToken("t1")
+        var sayac = 0
+        c.onLink = { sayac++ }
+        assertTrue(c.handle(mapOf("one_push_id" to "p1"), opened = true))
+        assertTrue(c.handle(mapOf("one_push_id" to "p1", "one_deeplink" to " "), opened = true))
+        assertFalse(c.handle(mapOf("baska" to "x", "one_deeplink" to "app://home"), opened = true))   // bizim değil
+        assertEquals(0, sayac)
+        c.setConsent(false)
+        c = client(screens = ekranlar)
+        val kapali = ArrayList<OnePushLink>()
+        c.onLink = { kapali.add(it) }
+        val once = transport.calls.size
+        assertTrue(c.handle(mapOf("one_push_id" to "p2", "one_deeplink" to "app://urun/7"), opened = true))
+        assertEquals("7", kapali.first().value)                               // yönlendirme bir ölçüm değildir
+        assertEquals(once, transport.calls.size)                             // olay gitmez
     }
 }

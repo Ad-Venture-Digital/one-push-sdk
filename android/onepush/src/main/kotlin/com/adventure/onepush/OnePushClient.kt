@@ -50,6 +50,11 @@ class OnePushClient(
     /** GA4 köprüsü: açılışta one_push_open{push_id, push_turu, kampanya_id}. Firebase adaptörü bağlar. */
     var analyticsLogger: ((String, Map<String, String>) -> Unit)? = null
 
+    /** Bağlantı kancası: kullanıcı bağlantısı olan bir bildirime dokununca çağrılır. SDK bağlantıyı AÇMAZ;
+     *  uygulama burada kendi ekranına gider ve bağlantıyı atıf SDK'sına verir. Onay kapalıyken de çağrılır:
+     *  yönlendirme bir ölçüm değildir. */
+    @Volatile var onLink: ((OnePushLink) -> Unit)? = null
+
     // ---- kimlik ve özellikler
     fun setPushToken(token: String) = mutate {
         if (it.token != null && it.previousToken == null) it.previousToken = it.token
@@ -89,6 +94,7 @@ class OnePushClient(
     /** Bizimse işler ve true döner; değilse DOKUNMAZ ve false döner (misafir modu). */
     fun handle(data: Map<String, String?>?, opened: Boolean): Boolean {
         val p = OnePushPayload.from(data) ?: return false
+        if (opened) openedLink(p)?.let { onLink?.invoke(it) }
         if (!synchronized(lock) { state.consent }) return true
         val t = now()
         if (opened) {
@@ -107,6 +113,12 @@ class OnePushClient(
         flush()
         return true
     }
+
+    private fun openedLink(p: OnePushPayload): OnePushLink? =
+        p.deepLink?.takeIf { it.isNotBlank() }?.let { OnePushLinks.resolve(it, config.screens) }
+
+    /** Bildirimin bağlantısı ve eşleştiği ekran; bizim bildirimimiz değilse ya da bağlantı yoksa null. */
+    fun linkFor(data: Map<String, String?>?): OnePushLink? = OnePushPayload.from(data)?.let { openedLink(it) }
 
     /** Dönüşüm kancası: son açılıştan attributionWindow içindeyse o push'a bağlanır. */
     fun track(event: String, params: Map<String, String> = emptyMap()) {
@@ -135,7 +147,8 @@ class OnePushClient(
     internal fun registrationPayload(): RegistrationPayload? = synchronized(lock) {
         val t = state.token ?: return null
         RegistrationPayload(t, state.appInstanceId, state.userId, LinkedHashMap(state.attributes), ArrayList(state.tags),
-            device, environment, state.consent, state.permission, previousToken = state.previousToken)
+            device, environment, state.consent, state.permission, previousToken = state.previousToken,
+            screens = config.screens)
     }
 
     /** Önce bekleyen kayıt, sonra olay partileri; başarısız parti kuyrukta kalır. */

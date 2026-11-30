@@ -19,6 +19,9 @@ struct RegistrationPayload: Equatable {
     var environment: OnePushEnvironment
     var consent: Bool
     var permission: String   // granted | denied | not_determined | unknown
+    /// Uygulamanın bildirdiği ekranlar. Boşsa alan gövdeye HİÇ yazılmaz: sunucu "ekran bildirmedi" ile
+    /// "ekranı yok" halini ayırır ve bildirmeyen sürümün kaydı paneldeki listeyi değiştirmez.
+    var screens: [OnePushScreen] = []
 
     func json() -> [String: Any] {
         var d: [String: Any] = [
@@ -30,6 +33,7 @@ struct RegistrationPayload: Equatable {
         if let p = previousToken { d["previous_token"] = p }
         if let a = appInstanceId { d["app_instance_id"] = a }
         if let u = userId { d["user_id"] = u }
+        if !screens.isEmpty { d["screens"] = screens.map { $0.json() } }
         return d
     }
 

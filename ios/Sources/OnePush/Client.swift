@@ -45,6 +45,11 @@ public final class OnePushClient {
     /// Firebase adaptörü bunu `Analytics.logEvent` ile bağlar; çekirdek Firebase bilmez.
     public var analyticsLogger: ((String, [String: String]) -> Void)?
 
+    /// Bağlantı kancası: kullanıcı bağlantısı olan bir bildirime (ya da düğmesine) dokununca çağrılır.
+    /// SDK bağlantıyı AÇMAZ; uygulama burada kendi ekranına gider ve bağlantıyı atıf SDK'sına verir.
+    /// Onay kapalıyken de çağrılır: yönlendirme bir ölçüm değildir.
+    public var onLink: ((OnePushLink) -> Void)?
+
     init(config: OnePushConfig, transport: OnePushTransport, storageDirectory: URL,
          deviceInfo: DeviceInfo = .current(), environment: OnePushEnvironment? = nil,
          bundleId: String = Bundle.main.bundleIdentifier ?? "unknown",
@@ -117,11 +122,12 @@ public final class OnePushClient {
     @discardableResult
     public func handle(_ userInfo: [AnyHashable: Any], opened: Bool, action: String? = nil) -> Bool {
         guard let p = OnePushPayload(userInfo: userInfo) else { return false }
+        // Düğme kimliği yalnız bu bildirimin taşıdığı bir düğmeyse yazılır.
+        let button = p.buttons.first(where: { $0.id == action })?.id
+        defer { if opened, let link = openedLink(p, button: button) { onLink?(link) } }
         guard lock.withLock({ state.consent }) else { return true }
         let t = now()
         if opened {
-            // Düğme kimliği yalnız bu bildirimin taşıdığı bir düğmeyse yazılır.
-            let button = p.buttons.first(where: { $0.id == action })?.id
             lock.withLock { state.lastOpenedPushId = p.pushId; state.lastOpenedAt = t; persistLocked() }
             inbox.upsert(p, at: t, read: true)
             queue.append(PushEvent(kind: .opened, pushId: p.pushId, eventName: nil, params: nil, ts: t,
@@ -137,6 +143,17 @@ public final class OnePushClient {
         }
         flush()
         return true
+    }
+
+    /// Dokunulan yerin bağlantısı ve eşleştiği ekran; bildirim bağlantı taşımıyorsa nil.
+    func openedLink(_ p: OnePushPayload, button: String?) -> OnePushLink? {
+        p.link(forButton: button).map { OnePushLinks.resolve($0, screens: config.screens, buttonId: button) }
+    }
+
+    /// Bildirimin (ya da `action` kimlikli düğmesinin) bağlantısı; bizim bildirimimiz değilse ya da bağlantı yoksa nil.
+    public func link(for userInfo: [AnyHashable: Any], action: String? = nil) -> OnePushLink? {
+        guard let p = OnePushPayload(userInfo: userInfo) else { return nil }
+        return openedLink(p, button: p.buttons.first(where: { $0.id == action })?.id)
     }
 
     /// Dönüşüm kancası: son açılıştan `attributionWindow` içindeyse o push'a bağlanır.
@@ -174,7 +191,8 @@ public final class OnePushClient {
                                        locale: deviceInfo.locale, timeZone: deviceInfo.timeZone,
                                        appVersion: deviceInfo.appVersion, osVersion: deviceInfo.osVersion,
                                        deviceModel: deviceInfo.deviceModel, environment: environment,
-                                       consent: state.consent, permission: state.permission)
+                                       consent: state.consent, permission: state.permission,
+                                       screens: config.screens)
         }
     }
 

@@ -56,8 +56,9 @@ final class OnePushTests: XCTestCase {
     }
 
     func makeClient(consent: Bool = true, env: OnePushEnvironment = .testFlight,
-                    appVersion: String = "1.2 (34)", locale: String = "tr_TR") -> OnePushClient {
-        let cfg = OnePushConfig(appKey: "app_abc", environment: env, attributionWindow: 3600)
+                    appVersion: String = "1.2 (34)", locale: String = "tr_TR",
+                    screens: [OnePushScreen] = []) -> OnePushClient {
+        let cfg = OnePushConfig(appKey: "app_abc", environment: env, attributionWindow: 3600, screens: screens)
         let info = DeviceInfo(appVersion: appVersion, osVersion: "17.1.0", deviceModel: "iPhone15,2",
                               locale: locale, timeZone: "Europe/Istanbul")
         let c = OnePushClient(config: cfg, transport: transport, storageDirectory: dir, deviceInfo: info,
@@ -569,6 +570,117 @@ final class OnePushTests: XCTestCase {
         XCTAssertTrue(olaylar?.first?.action == nil)
     }
 
+    // MARK: ekranlar ve bağlantı (0.3.0)
+    static let ekranlar = [OnePushScreen(key: "home", title: "Ana sayfa", link: "app://home"),
+                           OnePushScreen(key: "product", title: "Ürün", link: "app://urun/{deger}"),
+                           OnePushScreen(key: "campaign", title: "Kampanya", link: "https://s.com/k/{deger}/detay?x=1")]
+
+    func test_ekranlar_kayitla_gider_BOS_liste_alani_YAZMAZ_liste_degisince_yeniden_kayit() {
+        var c = makeClient()
+        c.setPushToken("t1")
+        XCTAssertTrue(transport.calls.last?.body["screens"] == nil)          // bildirmeyen uygulama paneldeki listeyi değiştirmez
+        XCTAssertEqual(transport.calls.last?.body["sdk_version"] as? String, "0.3.0")
+        c = makeClient(screens: OnePushTests.ekranlar)                       // uygulama güncellendi: ekran bildiriyor
+        c.flush()
+        XCTAssertEqual(transport.paths(), ["POST register", "POST register"])
+        let giden = transport.calls.last?.body["screens"] as? [[String: String]]
+        XCTAssertEqual(giden?.count, 3)
+        XCTAssertEqual(giden?[1], ["key": "product", "title": "Ürün", "link": "app://urun/{deger}"])
+        XCTAssertEqual(transport.calls.last?.body["app_version"] as? String, "1.2 (34)")
+        makeClient(screens: OnePushTests.ekranlar).flush()                   // aynı liste: yeniden gitmez
+        XCTAssertEqual(transport.calls.count, 2)
+        makeClient(screens: Array(OnePushTests.ekranlar.prefix(2))).flush()  // liste değişti
+        XCTAssertEqual(transport.calls.count, 3)
+        XCTAssertEqual((transport.calls.last?.body["screens"] as? [[String: String]])?.count, 2)
+    }
+
+    func test_ekran_eslesmesi_degeri_ayiklar_GUVENSIZ_degeri_ve_baska_adresi_ESLESTIRMEZ() {
+        let urun = OnePushTests.ekranlar[1], ana = OnePushTests.ekranlar[0], kamp = OnePushTests.ekranlar[2]
+        XCTAssertEqual(ana.value(for: "app://home"), "")
+        XCTAssertTrue(ana.value(for: "app://home/") == nil)
+        XCTAssertTrue(ana.value(for: "APP://home") == nil)
+        XCTAssertEqual(urun.value(for: "app://urun/123"), "123")
+        XCTAssertEqual(urun.value(for: "app://urun/a.b-c_d~9"), "a.b-c_d~9")
+        XCTAssertEqual(urun.value(for: "app://urun/" + String(repeating: "x", count: 120))?.count, 120)
+        for kotu in ["app://urun/", "app://urun/" + String(repeating: "x", count: 121), "app://urun/1?x=1", "app://urun/1/2",
+                     "app://urun/1&a=b", "app://urun/1 2", "app://urun/ş", "app://urun/{deger}", "app://baska/1", "xyz://urun/123", ""] {
+            XCTAssertTrue(urun.value(for: kotu) == nil, kotu)
+        }
+        XCTAssertEqual(kamp.value(for: "https://s.com/k/yaz/detay?x=1"), "yaz")
+        XCTAssertTrue(kamp.value(for: "https://s.com/k/yaz/detay") == nil)
+        XCTAssertTrue(kamp.value(for: "https://s.com/k//detay?x=1") == nil)
+        // yer tutucunun iki yanı üst üste binemez; adresin sonu da ekranın sonuyla aynı olmalı
+        let ust = OnePushScreen(key: "u", title: "Ü", link: "app://ab{deger}b")
+        XCTAssertTrue(ust.value(for: "app://ab") == nil)
+        XCTAssertTrue(ust.value(for: "app://abb") == nil)
+        XCTAssertTrue(ust.value(for: "app://abxc") == nil)
+        XCTAssertEqual(ust.value(for: "app://abxb"), "x")
+    }
+
+    func test_izleme_alanlari_AYIKLANIR_oteki_sorgu_ve_kare_KORUNUR() {
+        let iz = "adjust_t=abc123&adjust_campaign=Yaz%20%28kmp_1%29&adjust_adgroup=tr%2FB&adjust_creative=d2"
+        XCTAssertEqual(OnePushLinks.stripTracking("app://home?" + iz), "app://home")
+        XCTAssertEqual(OnePushLinks.stripTracking("app://urun/1?renk=mavi&" + iz + "#ust"), "app://urun/1?renk=mavi#ust")
+        XCTAssertEqual(OnePushLinks.stripTracking("https://s.com/k/yaz/detay?x=1&" + iz), "https://s.com/k/yaz/detay?x=1")
+        XCTAssertEqual(OnePushLinks.stripTracking("app://home"), "app://home")
+        XCTAssertEqual(OnePushLinks.stripTracking("app://home#adjust_t=1"), "app://home#adjust_t=1")
+        XCTAssertEqual(OnePushLinks.stripTracking("app://home?xadjust_t=1&deger=adjust_t"), "app://home?xadjust_t=1&deger=adjust_t")
+    }
+
+    func test_baglanti_kancasi_dokunulan_yerin_EKRANINI_degerini_ve_TAM_baglantiyi_verir() {
+        let c = makeClient(screens: OnePushTests.ekranlar)
+        c.setPushToken("t1")
+        var gelen: [OnePushLink] = []
+        c.onLink = { gelen.append($0) }
+        let iz = "adjust_t=abc123&adjust_campaign=K%20%28k1%29&adjust_adgroup=tr&adjust_creative="
+        let dugmeler = #"[{"id":"d1","baslik":"Ürün","hedef":"app://urun/42?"# + iz + #"d1"},{"id":"d2","baslik":"Sonra"},{"id":"d3","baslik":"Dışarı","hedef":"https://baska.com/x"}]"#
+        let info: [AnyHashable: Any] = ["one_push_id": "p1", "one_deeplink": "app://home?" + iz + "govde", "one_dugmeler": dugmeler]
+        c.handle(info, opened: false)                                        // alındı: yönlendirme yok
+        XCTAssertEqual(gelen.count, 0)
+        c.handle(info, opened: true, action: "d1")
+        XCTAssertEqual(gelen.last?.screen?.key, "product")
+        XCTAssertEqual(gelen.last?.value, "42")
+        XCTAssertEqual(gelen.last?.buttonId, "d1")
+        XCTAssertEqual(gelen.last?.url.absoluteString, "app://urun/42?" + iz + "d1")   // atıf SDK'sına giden tam bağlantı
+        c.handle(info, opened: true)                                         // gövde
+        XCTAssertEqual(gelen.last?.screen?.key, "home")
+        XCTAssertTrue(gelen.last?.value == nil)
+        XCTAssertTrue(gelen.last?.buttonId == nil)
+        c.handle(info, opened: true, action: "d2")                           // bağlantısız düğme: bildirimin bağlantısı
+        XCTAssertEqual(gelen.last?.screen?.key, "home")
+        XCTAssertEqual(gelen.last?.buttonId, "d2")
+        c.handle(info, opened: true, action: "d3")                           // bildirilmemiş adres: ekran yok, bağlantı yine verilir
+        XCTAssertTrue(gelen.last?.screen == nil)
+        XCTAssertEqual(gelen.last?.buttonId, "d3")
+        XCTAssertEqual(gelen.last?.url.absoluteString, "https://baska.com/x")
+        c.handle(info, opened: true, action: "yabanci")                      // tanınmayan kimlik gövde sayılır
+        XCTAssertTrue(gelen.last?.buttonId == nil)
+        XCTAssertEqual(gelen.count, 5)
+        XCTAssertEqual(c.link(for: info, action: "d1")?.value, "42")         // kancasız okuma aynı sonucu verir
+        XCTAssertTrue(c.link(for: info, action: "yabanci")?.buttonId == nil)   // tanınmayan kimlik düğme sayılmaz
+        XCTAssertEqual(c.link(for: info, action: "yabanci")?.screen?.key, "home")
+        XCTAssertTrue(c.link(for: ["x": "y"]) == nil)
+    }
+
+    func test_baglanti_kancasi_BAGLANTISIZ_bildirimde_cagrilmaz_ONAY_KAPALIYKEN_de_cagrilir() {
+        var c = makeClient(screens: OnePushTests.ekranlar)
+        c.setPushToken("t1")
+        var sayac = 0
+        c.onLink = { _ in sayac += 1 }
+        XCTAssertTrue(c.handle(["one_push_id": "p1"], opened: true))
+        XCTAssertEqual(sayac, 0)
+        XCTAssertFalse(c.handle(["baska": "x", "one_deeplink": "app://home"], opened: true))   // bizim değil
+        XCTAssertEqual(sayac, 0)
+        XCTAssertTrue(c.link(for: ["one_push_id": "p1"]) == nil)
+        c = makeClient(consent: false, screens: OnePushTests.ekranlar)
+        var kapali: [OnePushLink] = []
+        c.onLink = { kapali.append($0) }
+        let once = transport.calls.count
+        XCTAssertTrue(c.handle(["one_push_id": "p2", "one_deeplink": "app://urun/7"], opened: true))
+        XCTAssertEqual(kapali.first?.value, "7")                              // yönlendirme bir ölçüm değildir
+        XCTAssertEqual(transport.calls.count, once)                          // olay gitmez
+    }
+
     /// Liste ELLE tutuluyor (XCTest keşfi yok). Listeye yazılmayan test sessizce hiç koşmaz
     /// (27 Kas 2026: dört yeni test yazıldı, koşucu "14 geçti" dedi). Bu test kaynaktaki
     /// test sayısını listeyle karşılaştırır.
@@ -620,5 +732,10 @@ final class OnePushTests: XCTestCase {
         ("test_uzanti_DUGMESIZ_bildirimde_kategoriye_dokunmaz", OnePushTests.test_uzanti_DUGMESIZ_bildirimde_kategoriye_dokunmaz),
         ("test_uzanti_kategori_deposu_CEVAP_VERMEZSE_sure_dolunca_dugmesiz_teslim_eder", OnePushTests.test_uzanti_kategori_deposu_CEVAP_VERMEZSE_sure_dolunca_dugmesiz_teslim_eder),
         ("test_acilis_dokunulan_dugmeyi_action_olarak_bildirir_baska_kimligi_YAZMAZ", OnePushTests.test_acilis_dokunulan_dugmeyi_action_olarak_bildirir_baska_kimligi_YAZMAZ),
+        ("test_ekranlar_kayitla_gider_BOS_liste_alani_YAZMAZ_liste_degisince_yeniden_kayit", OnePushTests.test_ekranlar_kayitla_gider_BOS_liste_alani_YAZMAZ_liste_degisince_yeniden_kayit),
+        ("test_ekran_eslesmesi_degeri_ayiklar_GUVENSIZ_degeri_ve_baska_adresi_ESLESTIRMEZ", OnePushTests.test_ekran_eslesmesi_degeri_ayiklar_GUVENSIZ_degeri_ve_baska_adresi_ESLESTIRMEZ),
+        ("test_izleme_alanlari_AYIKLANIR_oteki_sorgu_ve_kare_KORUNUR", OnePushTests.test_izleme_alanlari_AYIKLANIR_oteki_sorgu_ve_kare_KORUNUR),
+        ("test_baglanti_kancasi_dokunulan_yerin_EKRANINI_degerini_ve_TAM_baglantiyi_verir", OnePushTests.test_baglanti_kancasi_dokunulan_yerin_EKRANINI_degerini_ve_TAM_baglantiyi_verir),
+        ("test_baglanti_kancasi_BAGLANTISIZ_bildirimde_cagrilmaz_ONAY_KAPALIYKEN_de_cagrilir", OnePushTests.test_baglanti_kancasi_BAGLANTISIZ_bildirimde_cagrilmaz_ONAY_KAPALIYKEN_de_cagrilir),
     ]
 }

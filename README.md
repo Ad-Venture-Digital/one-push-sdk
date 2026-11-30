@@ -1,6 +1,6 @@
 # Ad Venture One Push SDK
 
-**English below · Türkçe aşağıda.** Version 0.2.0 (pre-release, 30 Nov 2026; native cores — the Flutter and React Native bridge packages still carry 0.1.0). Source of truth for decisions and the API contract: `docs/ONE_PUSH_PLANI.md` in the One repository.
+**English below · Türkçe aşağıda.** Version 0.3.0 (pre-release, 30 Nov 2026; native cores — the Flutter and React Native bridge packages still carry 0.1.0). Source of truth for decisions and the API contract: `docs/ONE_PUSH_PLANI.md` in the One repository.
 
 ## English
 
@@ -63,6 +63,30 @@ Notification Service Extension (iOS delivery receipts and rich images): in your 
 
 Action buttons (0.2.0, iOS): a campaign can carry up to three buttons. They need no extra code beyond the two calls you already have — the Notification Service Extension call above registers the buttons before the notification is shown (your own and other providers' notification categories are kept), and `OnePush.didOpen(response)` reports which button was tapped. Every button opens the app. To route the user, ask for the link of what was tapped: `OnePush.link(for: response)` returns the button's own link, or the notification's link when the button has none or the body was tapped; the SDK never opens links itself. Without the extension the notification is shown without buttons. Android does not show buttons yet.
 
+Screens and links (0.3.0, iOS and Android): declare the screens a notification can open, and route every tap in one place. Declare them when you start the SDK:
+
+```swift
+OnePush.start(OnePushConfig(appKey: "…", screens: [
+    OnePushScreen(key: "home", title: "Home", link: "myapp://home"),
+    OnePushScreen(key: "product", title: "Product page", link: "myapp://product/{deger}"),
+]))
+OnePush.onLink { link in
+    // link.screen?.key == "product", link.value == "12345"
+    // link.url is the full link, including the tracking fields the panel adds: hand it to your attribution SDK
+}
+```
+
+```kotlin
+OnePush.start(this, OnePushConfig(appKey = "…", screens = listOf(
+    OnePushScreen("home", "Home", "myapp://home"),
+    OnePushScreen("product", "Product page", "myapp://product/{deger}"),
+)))
+OnePush.onLink { link -> /* link.screen?.key, link.value, link.url */ }
+```
+
+The list is sent with the registration. In the panel a team member approves the screens; approved screens are what a campaign can link to, so nobody types an address by hand. A `link` is your app's own address (URL scheme, or your own universal link / App Link) and may contain one `{deger}` placeholder; the campaign supplies the value (a product id, for example), which may only contain letters, digits and `. _ ~ -`. The panel knows which app versions reported which screen and warns before sending when part of the audience is on a version that does not know the target screen. `onLink` is called from `didOpen` (and `handleIntent` on Android) whenever the tapped notification or button carries a link; the SDK never opens links itself. When the app has an Adjust link code set in the panel, links arrive with `adjust_t`, `adjust_campaign`, `adjust_adgroup` and `adjust_creative` appended: pass `link.url` to the Adjust SDK (`Adjust.appWillOpen(url)` on iOS v4, `Adjust.processDeeplink` on v5) so push opens show up there as their own source. Screen matching ignores those fields. If you declare no screens nothing is sent and the list in the panel is left as it is.
+
+
 Requirements: iOS 15+. Build and test on a machine without Xcode: `cd ios && swift build && swift run OnePushChecks` (the checks target is an XCTest-shaped runner; with Xcode the same file moves to a test target).
 
 ### Android (Kotlin)
@@ -122,6 +146,16 @@ One Push, [Ad Venture One](https://one.adventuredigital.com) üzerinden yönetil
 Kurulum örnekleri yukarıdaki İngilizce bölümdedir (kod aynı). Gereksinimler: iOS 15+, Android 8 (API 26)+.
 
 Aksiyon düğmeleri (0.2.0, iOS): bir kampanya en çok üç düğme taşıyabilir. Var olan iki çağrının dışında kod gerekmez: bildirim uzantısındaki `OnePushNotificationService.process` çağrısı düğmeleri bildirim gösterilmeden önce kaydeder (uygulamanın ve öteki sağlayıcının bildirim kategorilerine dokunmaz), `OnePush.didOpen(response)` hangi düğmeye dokunulduğunu bildirir. Her düğme uygulamayı açar. Yönlendirme için dokunulan yerin bağlantısı sorulur: `OnePush.link(for: response)` düğmenin kendi bağlantısını, düğmenin bağlantısı yoksa ya da bildirimin gövdesine dokunulduysa bildirimin bağlantısını döner; SDK bağlantıyı kendisi açmaz. Uzantı kurulu değilse bildirim düğmesiz gösterilir. Android'de düğme henüz gösterilmez.
+
+Ekranlar ve bağlantılar (0.3.0, iOS ve Android): bildirimin açabileceği ekranlar SDK başlatılırken bildirilir, dokunuşlar tek yerde yönlendirilir (kod örnekleri yukarıdaki İngilizce bölümde):
+
+- `OnePushConfig(appKey:, screens: [OnePushScreen(key:, title:, link:)])` ekran listesini kayıtla birlikte panele gönderir. Panelde ekip ekranları onaylar; kampanyada bağlantı elle yazılmaz, onaylı ekranlardan seçilir.
+- `link` uygulamanın kendi adresidir (şema ya da uygulamanın kendi evrensel bağlantısı) ve bir tane `{deger}` yer tutucusu taşıyabilir. Değeri kampanya verir (ör. ürün kimliği); değer yalnız harf, rakam ve `. _ ~ -` karakterlerinden oluşur.
+- Panel hangi uygulama sürümünün hangi ekranı bildirdiğini bilir; kitlenin bir kısmı hedef ekranı tanımayan sürümdeyse gönderimden önce uyarır.
+- `OnePush.onLink { link in … }` kancası, bağlantısı olan bir bildirime ya da düğmesine dokunulunca `didOpen` içinden (Android'de `handleIntent` de) çağrılır. `link.screen` bildirdiğiniz ekran, `link.value` yer tutucunun değeri, `link.url` bağlantının tamamıdır. SDK bağlantıyı kendisi açmaz.
+- Panelde uygulamanın Adjust bağlantı kodu tanımlıysa bağlantılar `adjust_t`, `adjust_campaign`, `adjust_adgroup`, `adjust_creative` alanlarıyla gelir. `link.url` Adjust SDK'sına verilir (iOS v4'te `Adjust.appWillOpen(url)`, v5'te `Adjust.processDeeplink`); böylece push açılışları Adjust'ta ayrı bir kaynak olarak görünür. Ekran eşleşmesi bu alanları yok sayar.
+- Ekran bildirilmezse hiçbir şey gönderilmez ve paneldeki liste değişmez.
+
 
 iOS'ta paket depo adresiyle eklenir (Xcode > Add Package Dependencies): ürünler `OnePush` ve, uygulamada Firebase varsa, `OnePushFirebase`. İzin durumu başlangıçta ve uygulama her öne geldiğinde bildirilir; sistem izin sorusunun kapanması öne geliş sayılmadığı için (iOS 27'de ölçüldü) izin isteğinin tamamlanma bloğunda `OnePush.refreshPermissionStatus()` çağrılır. OneSignal 3.x ile yan yana kurulumun delege kuralları İngilizce bölümde, ölçülmüş haliyle yazılıdır.
 

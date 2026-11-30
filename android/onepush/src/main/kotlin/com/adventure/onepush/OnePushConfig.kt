@@ -1,6 +1,6 @@
 package com.adventure.onepush
 
-const val ONE_PUSH_SDK_VERSION = "0.2.0"
+const val ONE_PUSH_SDK_VERSION = "0.3.0"
 
 /** Gönderimde seçilebilen hedef ortam; SDK ortamı KENDİSİ bildirir (K16/K26). */
 enum class OnePushEnvironment(val wire: String) {
@@ -21,4 +21,7 @@ data class OnePushConfig(
     val attributionWindowMs: Long = 72L * 3600 * 1000,
     val batchSize: Int = 50,
     val logger: ((String) -> Unit)? = null,
+    /** Uygulamanın bildirimle açılabilen ekranları. Kayıtla birlikte panele gider; panelde onaylanan ekran
+     *  kampanyalarda bağlantı hedefi olur. Boşsa hiçbir şey bildirilmez (paneldeki liste değişmez). */
+    val screens: List<OnePushScreen> = emptyList(),
 )

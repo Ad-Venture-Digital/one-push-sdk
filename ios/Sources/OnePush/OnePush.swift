@@ -70,6 +70,11 @@ public enum OnePush {
     @discardableResult
     public static func didOpen(_ userInfo: [AnyHashable: Any]) -> Bool { client?.handle(userInfo, opened: true) ?? false }
 
+    /// Bağlantı kancası (`start` sonrası çağırın): kullanıcı bağlantısı olan bir bildirime ya da düğmesine
+    /// dokununca çağrılır; `didOpen` onu kendisi tetikler. `link.screen` bildirdiğiniz ekrandır,
+    /// `link.value` yer tutucunun değeri, `link.url` atıf SDK'sına verilecek tam bağlantıdır.
+    public static func onLink(_ handler: ((OnePushLink) -> Void)?) { client?.onLink = handler }
+
     public static var inbox: [InboxItem] { client?.inboxItems() ?? [] }
     public static func markInboxRead(_ pushId: String) { client?.markInboxRead(pushId) }
 
@@ -87,6 +92,12 @@ public enum OnePush {
     public static func link(for response: UNNotificationResponse) -> URL? {
         OnePushPayload(userInfo: response.notification.request.content.userInfo)?
             .link(forButton: OnePushActions.buttonId(actionIdentifier: response.actionIdentifier))
+    }
+
+    /// `link(for:)` ile aynı bağlantı, eşleştiği ekran ve değeriyle (kanca kullanmayan uygulamalar için).
+    public static func openedLink(for response: UNNotificationResponse) -> OnePushLink? {
+        client?.link(for: response.notification.request.content.userInfo,
+                     action: OnePushActions.buttonId(actionIdentifier: response.actionIdentifier))
     }
 
     /// İzin isteği. `softPrompt` verilirse önce o çalışır ve `true` dönerse sistem

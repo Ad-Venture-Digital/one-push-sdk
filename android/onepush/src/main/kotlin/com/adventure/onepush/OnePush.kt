@@ -77,6 +77,16 @@ object OnePush {
         return didOpen(data)
     }
 
+    /**
+     * Bağlantı kancası (`start` sonrası çağırın): kullanıcı bağlantısı olan bir bildirime dokununca çağrılır;
+     * `didOpen` / `handleIntent` onu kendisi tetikler. `link.screen` bildirdiğiniz ekrandır, `link.value`
+     * yer tutucunun değeri, `link.url` atıf SDK'sına verilecek tam bağlantıdır.
+     */
+    fun onLink(handler: ((OnePushLink) -> Unit)?) { shared?.onLink = handler }
+
+    /** Bildirimin bağlantısı ve eşleştiği ekran (kanca kullanmayan uygulamalar için). */
+    fun linkFor(data: Map<String, String?>?): OnePushLink? = shared?.linkFor(data)
+
     val inbox: List<InboxItem> get() = shared?.inboxItems() ?: emptyList()
     fun markInboxRead(pushId: String) { shared?.markInboxRead(pushId) }
 

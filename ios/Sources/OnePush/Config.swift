@@ -1,7 +1,7 @@
 import Foundation
 
 /// SDK sürümü — sunucuya `sdk_version` olarak gider.
-public let onePushSDKVersion = "0.2.0"
+public let onePushSDKVersion = "0.3.0"
 
 /// Gönderimde seçilebilen hedef ortam (docs/ONE_PUSH_PLANI.md K16/K26).
 /// SDK ortamı KENDİSİ bildirir; `auto` dışında bir değer yalnız test amaçlı ezmedir.
@@ -26,6 +26,9 @@ public struct OnePushConfig {
     /// Kuyruk boşaltma partisi.
     public var batchSize: Int
     public var logger: ((String) -> Void)?
+    /// Uygulamanın bildirimle açılabilen ekranları. Kayıtla birlikte panele gider; panelde onaylanan
+    /// ekran kampanyalarda bağlantı hedefi olur. Boşsa hiçbir şey bildirilmez (paneldeki liste değişmez).
+    public var screens: [OnePushScreen]
 
     public init(appKey: String,
                 endpoint: URL = URL(string: "https://one.adventuredigital.com/push/v1")!,
@@ -33,7 +36,8 @@ public struct OnePushConfig {
                 guestMode: Bool = true,
                 attributionWindow: TimeInterval = 72 * 3600,
                 batchSize: Int = 50,
-                logger: ((String) -> Void)? = nil) {
+                logger: ((String) -> Void)? = nil,
+                screens: [OnePushScreen] = []) {
         self.appKey = appKey
         self.endpoint = endpoint
         self.environment = environment
@@ -41,5 +45,6 @@ public struct OnePushConfig {
         self.attributionWindow = attributionWindow
         self.batchSize = batchSize
         self.logger = logger
+        self.screens = screens
     }
 }

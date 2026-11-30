@@ -9,9 +9,11 @@ public struct PushEvent: Codable, Equatable {
     public let params: [String: String]?
     public let ts: Date
     public let environment: OnePushEnvironment
+    /// Açılışta dokunulan düğmenin kimliği (gövdeye dokunulduysa nil). Sunucuya `action` olarak gider.
+    public var action: String? = nil
 
     enum CodingKeys: String, CodingKey {
-        case kind = "type", pushId = "push_id", eventName = "event_name", params, ts, environment
+        case kind = "type", pushId = "push_id", eventName = "event_name", params, ts, environment, action
     }
 }
 

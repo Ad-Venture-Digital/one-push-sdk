@@ -25,14 +25,34 @@ final class FakeTransport: OnePushTransport {
     func paths() -> [String] { calls.map { "\($0.method) \($0.path)" } }
 }
 
+#if canImport(UserNotifications)
+/// Sahte kategori deposu: çağrı sırasını kaydeder; `hold` açıkken okuma cevap vermez.
+final class FakeCategoryStore: OnePushCategoryStore {
+    var current: Set<UNNotificationCategory> = []
+    var calls: [String] = []
+    var hold = false
+    func load(_ done: @escaping (Set<UNNotificationCategory>) -> Void) {
+        calls.append("load")
+        if !hold { done(current) }
+    }
+    func save(_ categories: Set<UNNotificationCategory>) { calls.append("save"); current = categories }
+}
+#endif
+
 final class OnePushTests: XCTestCase {
     var dir: URL!
     var transport: FakeTransport!
+    #if canImport(UserNotifications)
+    var kategoriler = FakeCategoryStore()
+    #endif
     var clock = Date(timeIntervalSince1970: 1_800_000_000)
 
     override func setUp() {
         dir = FileManager.default.temporaryDirectory.appendingPathComponent("onepush-test-\(UUID().uuidString)")
         transport = FakeTransport()
+        #if canImport(UserNotifications)
+        kategoriler = FakeCategoryStore()
+        #endif
     }
 
     func makeClient(consent: Bool = true, env: OnePushEnvironment = .testFlight,
@@ -318,7 +338,7 @@ final class OnePushTests: XCTestCase {
         #if canImport(UserNotifications)
         var cagri = 0
         let bizim = OnePushNotificationService.process(istek(["custom": ["i": "onesignal"]]), appKey: "app_abc", bundleId: "com.x",
-            transport: transport, download: { _, done in done(nil, nil) }, timeout: 0.05) { _ in cagri += 1 }
+            transport: transport, download: { _, done in done(nil, nil) }, categories: kategoriler, timeout: 0.05) { _ in cagri += 1 }
         bekle(0.15)
         XCTAssertFalse(bizim); XCTAssertEqual(cagri, 0); XCTAssertTrue(transport.calls.isEmpty)
         #endif
@@ -328,7 +348,7 @@ final class OnePushTests: XCTestCase {
         #if canImport(UserNotifications)
         var cagri = 0
         let bizim = OnePushNotificationService.process(istek(["one_push_id": "kmp_1:7"]), appKey: "app_abc", bundleId: "com.x",
-            transport: transport, download: { _, done in done(nil, nil) }, timeout: 0.05) { _ in cagri += 1 }
+            transport: transport, download: { _, done in done(nil, nil) }, categories: kategoriler, timeout: 0.05) { _ in cagri += 1 }
         bekle(0.2)                                             // iş bitti VE emniyet süresi doldu
         XCTAssertTrue(bizim)
         XCTAssertEqual(cagri, 1)
@@ -347,7 +367,7 @@ final class OnePushTests: XCTestCase {
         #if canImport(UserNotifications)
         var cagri = 0
         OnePushNotificationService.process(istek(["one_push_id": "p1"]), appKey: "app_abc", bundleId: "com.x",
-            transport: transport, download: { _, done in done(nil, nil) }, timeout: 30) { _ in cagri += 1 }
+            transport: transport, download: { _, done in done(nil, nil) }, categories: kategoriler, timeout: 30) { _ in cagri += 1 }
         bekle(0.15)                                            // emniyet süresi (30 sn) dolmadı
         XCTAssertEqual(cagri, 1)                               // bildirim 30 sn bekletilmez
         #endif
@@ -358,7 +378,7 @@ final class OnePushTests: XCTestCase {
         transport.hold = true                                   // sunucu cevap vermiyor
         var cagri = 0
         OnePushNotificationService.process(istek(["one_push_id": "p1"]), appKey: "app_abc", bundleId: "com.x",
-            transport: transport, download: { _, done in done(nil, nil) }, timeout: 0.05) { _ in cagri += 1 }
+            transport: transport, download: { _, done in done(nil, nil) }, categories: kategoriler, timeout: 0.05) { _ in cagri += 1 }
         XCTAssertEqual(cagri, 0)
         bekle(0.15)
         XCTAssertEqual(cagri, 1)                                // bildirim sunucuyu beklerken kaybolmaz
@@ -397,6 +417,156 @@ final class OnePushTests: XCTestCase {
         XCTAssertTrue(f(URL(string: "https://cdn.x/gorsel")!, "text/html") == nil)          // görsel değil: ek kurulmaz
         XCTAssertTrue(f(URL(string: "https://cdn.x/gorsel")!, nil) == nil)
         #endif
+    }
+
+    // MARK: aksiyon düğmeleri (0.2.0)
+    static let dugmeler = #"[{"id":"d1","baslik":"Dinle","hedef":"app://cal?a=1"},{"id":"d2","baslik":"Sonra"}]"#
+
+    func test_payload_dugmeleri_okur_bozuk_alan_DUGMESIZ_kampanya_kimligi_iki_addan() {
+        let p = OnePushPayload(userInfo: ["one_push_id": "p1", "one_dugmeler": OnePushTests.dugmeler, "one_kampanya": "kmp_1"])!
+        XCTAssertEqual(p.buttons, [OnePushButton(id: "d1", title: "Dinle", link: URL(string: "app://cal?a=1")),
+                                   OnePushButton(id: "d2", title: "Sonra", link: nil)])
+        XCTAssertEqual(p.campaignId, "kmp_1")                    // sunucunun gönderdiği ad
+        XCTAssertEqual(OnePushPayload(userInfo: ["one_push_id": "p1", "one_kampanya_id": "eski"])!.campaignId, "eski")
+        XCTAssertEqual(OnePushPayload(userInfo: ["one_push_id": "p1", "one_kampanya": "yeni", "one_kampanya_id": "eski"])!.campaignId, "yeni")
+        XCTAssertTrue(OnePushPayload(userInfo: ["one_push_id": "p1"])!.buttons.isEmpty)
+        XCTAssertTrue(OnePushPayload(userInfo: ["one_push_id": "p1", "one_dugmeler": "bozuk{"])!.buttons.isEmpty)
+        XCTAssertTrue(OnePushPayload(userInfo: ["one_push_id": "p1", "one_dugmeler": #"{"id":"d1"}"#])!.buttons.isEmpty)
+        let yarim = OnePushPayload(userInfo: ["one_push_id": "p1", "one_dugmeler": #"[{"id":"d1"},{"baslik":"x"},{"id":"","baslik":"y"},{"id":"d3","baslik":""},{"id":"d2","baslik":"Tamam"}]"#])!
+        XCTAssertEqual(yarim.buttons.map { $0.id }, ["d2"])      // kimliği ya da başlığı olmayan satır atlanır
+    }
+
+    func test_dugmenin_baglantisi_yoksa_BILDIRIMIN_baglantisi_gecerli() {
+        let p = OnePushPayload(userInfo: ["one_push_id": "p1", "one_dugmeler": OnePushTests.dugmeler, "one_deeplink": "app://ana"])!
+        XCTAssertEqual(p.link(forButton: "d1"), URL(string: "app://cal?a=1"))
+        XCTAssertEqual(p.link(forButton: "d2"), URL(string: "app://ana"))
+        XCTAssertEqual(p.link(forButton: nil), URL(string: "app://ana"))
+        XCTAssertEqual(p.link(forButton: "d9"), URL(string: "app://ana"))
+        XCTAssertTrue(OnePushPayload(userInfo: ["one_push_id": "p1", "one_dugmeler": OnePushTests.dugmeler])!.link(forButton: "d2") == nil)
+    }
+
+    func test_aksiyon_kimligi_yalniz_BIZIM_dugmemizde_ve_imza_her_surecte_ayni() {
+        XCTAssertEqual(OnePushActions.buttonId(actionIdentifier: "one_dugme.d1"), "d1")
+        XCTAssertEqual(OnePushActions.buttonId(actionIdentifier: OnePushActions.actionIdentifier("d3")), "d3")
+        XCTAssertTrue(OnePushActions.buttonId(actionIdentifier: "com.apple.UNNotificationDefaultActionIdentifier") == nil)
+        XCTAssertTrue(OnePushActions.buttonId(actionIdentifier: "one_dugme.") == nil)
+        XCTAssertTrue(OnePushActions.buttonId(actionIdentifier: "__onesignal__d1") == nil)
+        XCTAssertTrue(OnePushActions.buttonId(actionIdentifier: nil) == nil)
+        let a = [OnePushButton(id: "d1", title: "Dinle", link: nil), OnePushButton(id: "d2", title: "Sonra", link: nil)]
+        XCTAssertEqual(OnePushActions.signature(a), "248b3316678e5189")            // sabit: süreçten sürece değişmez
+        XCTAssertEqual(OnePushActions.signature(a), OnePushActions.signature(OnePushButton.parse(OnePushTests.dugmeler)))   // bağlantı imzaya girmez
+        XCTAssertTrue(OnePushActions.signature(a) != OnePushActions.signature(a.reversed()))
+        XCTAssertTrue(OnePushActions.signature(a) != OnePushActions.signature([a[0]]))
+        XCTAssertTrue(OnePushActions.signature(a) != OnePushActions.signature([a[0], OnePushButton(id: "d2", title: "Later", link: nil)]))
+    }
+
+    func test_kategori_plani_MEVCUTLARI_korur_ayni_dugmede_YAZMAZ_en_eskiyi_dusurur() {
+        #if canImport(UserNotifications)
+        let kat = { (id: String) in UNNotificationCategory(identifier: id, actions: [], intentIdentifiers: [], options: []) }
+        let dugme = OnePushButton.parse(OnePushTests.dugmeler)
+        let t = Date(timeIntervalSince1970: 1_800_000_000)
+        let ilk = OnePushActions.plan(existing: [kat("UYGULAMA"), kat("__onesignal__dyn")], buttons: dugme, now: t)
+        XCTAssertEqual(ilk.identifier, "one_push.248b3316678e5189.1800000000")
+        XCTAssertEqual(Set(ilk.categories!.map { $0.identifier }), ["UYGULAMA", "__onesignal__dyn", "one_push.248b3316678e5189.1800000000"])
+        let yeni = ilk.categories!.first { $0.identifier == ilk.identifier }!
+        XCTAssertEqual(yeni.actions.map { $0.identifier }, ["one_dugme.d1", "one_dugme.d2"])
+        XCTAssertEqual(yeni.actions.map { $0.title }, ["Dinle", "Sonra"])
+        XCTAssertTrue(yeni.actions.allSatisfy { $0.options.contains(.foreground) })   // düğme uygulamayı açar
+        // aynı düğmeler yeniden gelirse kayıtlı kategori kullanılır, küme yazılmaz
+        let ikinci = OnePushActions.plan(existing: ilk.categories!, buttons: dugme, now: t.addingTimeInterval(500))
+        XCTAssertEqual(ikinci.identifier, ilk.identifier)
+        XCTAssertTrue(ikinci.categories == nil)
+        // sınır: bizim en eski kategorimiz düşer; başkasınınkine dokunulmaz
+        var dolu: Set<UNNotificationCategory> = [kat("UYGULAMA")]
+        // Yaş kimlikteki ZAMANDAN okunur, addan değil: en eski zaman alfabetik olarak en SONDAKİ kimliktedir.
+        let son = OnePushActions.categoryLimit - 1
+        for i in 0...son { dolu.insert(kat("one_push.x\(i).\(5000 - i)")) }
+        let tasan = OnePushActions.plan(existing: dolu, buttons: dugme, now: t)
+        let adlar = Set(tasan.categories!.map { $0.identifier })
+        XCTAssertEqual(adlar.filter { $0.hasPrefix("one_push.") }.count, OnePushActions.categoryLimit)
+        XCTAssertFalse(adlar.contains("one_push.x\(son).\(5000 - son)"))   // en eski
+        XCTAssertTrue(adlar.contains("one_push.x\(son - 1).\(5000 - son + 1)"))
+        XCTAssertTrue(adlar.contains("one_push.x0.5000"))
+        XCTAssertTrue(adlar.contains("UYGULAMA") && adlar.contains(tasan.identifier))
+        // sınırın bir altında hiçbiri düşmez
+        dolu.remove(kat("one_push.x0.5000"))
+        XCTAssertEqual(OnePushActions.plan(existing: dolu, buttons: dugme, now: t).categories!.count, OnePushActions.categoryLimit + 1)
+        #endif
+    }
+
+    func test_uzanti_dugmeleri_kategoriye_yazar_YENIDEN_OKUR_sonra_icerigi_teslim_eder() {
+        #if canImport(UserNotifications)
+        kategoriler.current = [UNNotificationCategory(identifier: "UYGULAMA", actions: [], intentIdentifiers: [], options: [])]
+        var gelen: UNNotificationContent?
+        var cagri = 0
+        let t = Date(timeIntervalSince1970: 1_800_000_000)
+        OnePushNotificationService.process(istek(["one_push_id": "kmp_1:7", "one_dugmeler": OnePushTests.dugmeler]), appKey: "app_abc", bundleId: "com.x",
+            transport: transport, download: { _, done in done(nil, nil) }, categories: kategoriler, now: { t }, timeout: 30) { c in gelen = c; cagri += 1 }
+        bekle(0.15)
+        XCTAssertEqual(cagri, 1)
+        XCTAssertEqual(kategoriler.calls, ["load", "save", "load"])
+        XCTAssertEqual(gelen?.categoryIdentifier, "one_push.248b3316678e5189.1800000000")
+        XCTAssertEqual(Set(kategoriler.current.map { $0.identifier }), ["UYGULAMA", "one_push.248b3316678e5189.1800000000"])
+        // aynı düğmelerle ikinci bildirim: kayıtlı kategori kullanılır, yazma yok
+        kategoriler.calls = []
+        var ikinci: UNNotificationContent?
+        OnePushNotificationService.process(istek(["one_push_id": "kmp_1:8", "one_dugmeler": OnePushTests.dugmeler]), appKey: "app_abc", bundleId: "com.x",
+            transport: transport, download: { _, done in done(nil, nil) }, categories: kategoriler, now: { t.addingTimeInterval(60) }, timeout: 30) { c in ikinci = c }
+        bekle(0.15)
+        XCTAssertEqual(kategoriler.calls, ["load"])
+        XCTAssertEqual(ikinci?.categoryIdentifier, "one_push.248b3316678e5189.1800000000")
+        #endif
+    }
+
+    func test_uzanti_DUGMESIZ_bildirimde_kategoriye_dokunmaz() {
+        #if canImport(UserNotifications)
+        var gelen: UNNotificationContent?
+        OnePushNotificationService.process(istek(["one_push_id": "kmp_1:7"]), appKey: "app_abc", bundleId: "com.x",
+            transport: transport, download: { _, done in done(nil, nil) }, categories: kategoriler, timeout: 30) { c in gelen = c }
+        bekle(0.15)
+        XCTAssertTrue(kategoriler.calls.isEmpty)
+        XCTAssertEqual(gelen?.categoryIdentifier, "")
+        #endif
+    }
+
+    func test_uzanti_kategori_deposu_CEVAP_VERMEZSE_sure_dolunca_dugmesiz_teslim_eder() {
+        #if canImport(UserNotifications)
+        kategoriler.hold = true
+        var gelen: UNNotificationContent?
+        var cagri = 0
+        OnePushNotificationService.process(istek(["one_push_id": "kmp_1:7", "one_dugmeler": OnePushTests.dugmeler]), appKey: "app_abc", bundleId: "com.x",
+            transport: transport, download: { _, done in done(nil, nil) }, categories: kategoriler, timeout: 0.05) { c in gelen = c; cagri += 1 }
+        bekle(0.2)
+        XCTAssertEqual(cagri, 1)                                // bildirim yine gösterilir
+        XCTAssertEqual(gelen?.categoryIdentifier, "")
+        XCTAssertEqual(kategoriler.calls, ["load"])
+        #endif
+    }
+
+    func test_acilis_dokunulan_dugmeyi_action_olarak_bildirir_baska_kimligi_YAZMAZ() {
+        let c = makeClient(); c.setPushToken("t")
+        var logged: [String: String] = [:]
+        c.analyticsLogger = { logged = $1 }
+        let info: [AnyHashable: Any] = ["one_push_id": "p1", "one_kampanya": "k7", "one_dugmeler": OnePushTests.dugmeler]
+        let sonOlay = { () -> [String: Any] in (self.transport.calls.last!.body["events"] as! [[String: Any]]).last! }
+        c.handle(info, opened: true, action: "d2")
+        XCTAssertEqual(sonOlay()["type"] as? String, "opened")
+        XCTAssertEqual(sonOlay()["action"] as? String, "d2")
+        XCTAssertEqual(logged, ["push_id": "p1", "kampanya_id": "k7", "dugme": "d2"])
+        c.handle(info, opened: true, action: "d9")              // bildirimin taşımadığı kimlik
+        XCTAssertTrue(sonOlay()["action"] == nil)
+        XCTAssertEqual(sonOlay()["type"] as? String, "opened")
+        XCTAssertEqual(logged, ["push_id": "p1", "kampanya_id": "k7"])
+        c.handle(info, opened: true)                            // gövdeye dokunuldu
+        XCTAssertTrue(sonOlay()["action"] == nil)
+        c.handle(info, opened: false, action: "d1")             // alındı olayı düğme taşımaz
+        XCTAssertEqual(sonOlay()["type"] as? String, "delivered")
+        XCTAssertTrue(sonOlay()["action"] == nil)
+        // 0.1.x'in diske yazdığı olay (action alanı yok) okunur
+        let eski = #"[{"type":"opened","push_id":"p0","ts":"2026-11-30T10:00:00Z","environment":"test"}]"#.data(using: .utf8)!
+        let olaylar = try? JSONDecoder.onePush.decode([PushEvent].self, from: eski)
+        XCTAssertEqual(olaylar?.count, 1)
+        XCTAssertTrue(olaylar?.first?.action == nil)
     }
 
     /// Liste ELLE tutuluyor (XCTest keşfi yok). Listeye yazılmayan test sessizce hiç koşmaz
@@ -442,5 +612,13 @@ final class OnePushTests: XCTestCase {
         ("test_uzanti_sunucu_CEVAP_VERMESE_de_sure_dolunca_icerigi_teslim_eder", OnePushTests.test_uzanti_sunucu_CEVAP_VERMESE_de_sure_dolunca_icerigi_teslim_eder),
         ("test_uzanti_is_bitince_SUREYI_BEKLEMEDEN_teslim_eder", OnePushTests.test_uzanti_is_bitince_SUREYI_BEKLEMEDEN_teslim_eder),
         ("test_uzanti_gorsel_uzantisi_adresten_yoksa_icerik_turunden", OnePushTests.test_uzanti_gorsel_uzantisi_adresten_yoksa_icerik_turunden),
+        ("test_payload_dugmeleri_okur_bozuk_alan_DUGMESIZ_kampanya_kimligi_iki_addan", OnePushTests.test_payload_dugmeleri_okur_bozuk_alan_DUGMESIZ_kampanya_kimligi_iki_addan),
+        ("test_dugmenin_baglantisi_yoksa_BILDIRIMIN_baglantisi_gecerli", OnePushTests.test_dugmenin_baglantisi_yoksa_BILDIRIMIN_baglantisi_gecerli),
+        ("test_aksiyon_kimligi_yalniz_BIZIM_dugmemizde_ve_imza_her_surecte_ayni", OnePushTests.test_aksiyon_kimligi_yalniz_BIZIM_dugmemizde_ve_imza_her_surecte_ayni),
+        ("test_kategori_plani_MEVCUTLARI_korur_ayni_dugmede_YAZMAZ_en_eskiyi_dusurur", OnePushTests.test_kategori_plani_MEVCUTLARI_korur_ayni_dugmede_YAZMAZ_en_eskiyi_dusurur),
+        ("test_uzanti_dugmeleri_kategoriye_yazar_YENIDEN_OKUR_sonra_icerigi_teslim_eder", OnePushTests.test_uzanti_dugmeleri_kategoriye_yazar_YENIDEN_OKUR_sonra_icerigi_teslim_eder),
+        ("test_uzanti_DUGMESIZ_bildirimde_kategoriye_dokunmaz", OnePushTests.test_uzanti_DUGMESIZ_bildirimde_kategoriye_dokunmaz),
+        ("test_uzanti_kategori_deposu_CEVAP_VERMEZSE_sure_dolunca_dugmesiz_teslim_eder", OnePushTests.test_uzanti_kategori_deposu_CEVAP_VERMEZSE_sure_dolunca_dugmesiz_teslim_eder),
+        ("test_acilis_dokunulan_dugmeyi_action_olarak_bildirir_baska_kimligi_YAZMAZ", OnePushTests.test_acilis_dokunulan_dugmeyi_action_olarak_bildirir_baska_kimligi_YAZMAZ),
     ]
 }

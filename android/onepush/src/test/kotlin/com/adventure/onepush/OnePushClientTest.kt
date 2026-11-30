@@ -61,6 +61,13 @@ class OnePushClientTest {
         assertNull(OnePushPayload.from(null))
     }
 
+    @Test fun kampanya_kimligi_SUNUCUNUN_adindan_okunur_eski_ad_yedek() {
+        assertEquals("kmp_1", OnePushPayload.from(mapOf("one_push_id" to "p1", "one_kampanya" to "kmp_1"))!!.campaignId)
+        assertEquals("eski", OnePushPayload.from(mapOf("one_push_id" to "p1", "one_kampanya_id" to "eski"))!!.campaignId)
+        assertEquals("yeni", OnePushPayload.from(mapOf("one_push_id" to "p1", "one_kampanya" to "yeni", "one_kampanya_id" to "eski"))!!.campaignId)
+        assertNull(OnePushPayload.from(mapOf("one_push_id" to "p1"))!!.campaignId)
+    }
+
     @Test fun ortam_tespiti() {
         assertEquals(OnePushEnvironment.DEBUG, EnvironmentDetector.detect(true, EnvironmentDetector.PLAY_STORE))
         assertEquals(OnePushEnvironment.TEST, EnvironmentDetector.detect(false, null))

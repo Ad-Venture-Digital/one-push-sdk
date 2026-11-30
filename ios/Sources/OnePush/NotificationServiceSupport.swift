@@ -23,7 +23,7 @@ public enum OnePushNotificationService {
                                contentHandler: @escaping (UNNotificationContent) -> Void) -> Bool {
         process(request, appKey: appKey, bundleId: bundleId,
                 transport: URLSessionTransport(endpoint: endpoint), download: defaultDownload,
-                timeout: 20, contentHandler: contentHandler)
+                categories: SystemCategoryStore(), timeout: 20, contentHandler: contentHandler)
     }
 
     /// Uzantının içinde bulunduğu UYGULAMANIN paketi (`Uygulama.app/PlugIns/Uzanti.appex`).
@@ -64,10 +64,11 @@ public enum OnePushNotificationService {
         }
     }
 
-    /// Testler taşıma, indirici ve süreyi enjekte eder.
+    /// Testler taşıma, indirici, kategori deposu ve süreyi enjekte eder.
     @discardableResult
     static func process(_ request: UNNotificationRequest, appKey: String, bundleId: String?,
-                        transport: OnePushTransport, download: @escaping Downloader, timeout: TimeInterval,
+                        transport: OnePushTransport, download: @escaping Downloader,
+                        categories: OnePushCategoryStore, now: @escaping () -> Date = Date.init, timeout: TimeInterval,
                         contentHandler: @escaping (UNNotificationContent) -> Void) -> Bool {
         let info = request.content.userInfo
         guard let p = OnePushPayload(userInfo: info) else { return false }
@@ -102,6 +103,24 @@ public enum OnePushNotificationService {
                     lock.lock(); let late = delivered; lock.unlock()
                     if !late { content.attachments = [att] }
                 }
+            }
+        }
+        // Aksiyon düğmeleri: iOS düğmeyi ancak kayıtlı bir kategoriyle gösterir. Kategori burada,
+        // bildirim gösterilmeden önce kaydedilir; mevcut kategoriler (uygulamanın, öteki sağlayıcının)
+        // korunur. Yazdıktan sonra küme yeniden okunur: sistem listesini o okumayla tazeler, okuma
+        // dönmeden içerik teslim edilirse ilk bildirim düğmesiz çıkabilir.
+        if !p.buttons.isEmpty {
+            group.enter()
+            categories.load { existing in
+                let plan = OnePushActions.plan(existing: existing, buttons: p.buttons, now: now())
+                let apply = {
+                    lock.lock(); let late = delivered; lock.unlock()
+                    if !late { content.categoryIdentifier = plan.identifier }
+                    group.leave()
+                }
+                guard let updated = plan.categories else { apply(); return }
+                categories.save(updated)
+                categories.load { _ in apply() }
             }
         }
         // Uzantı süresi sınırlı (~30 sn): en geç `timeout` sonunda içerik teslim edilir.

@@ -20,6 +20,8 @@
 | Token değişimi (`previous_token`) | token değişince sunucunun bildiği son token bildirilir; onaylanınca bildirilmez; yeniden açılışta unutulmaz | aynı | 0.1.1 (sunucu eski kaydı yenisiyle değiştirir) |
 | Cihaz bilgisi değişimi | token aynıyken uygulama sürümü, işletim sistemi, dil ya da saat dilimi değişirse kayıt yeniden gider (son gönderilen gövdenin özeti saklanır); değişmediyse gitmez; onay kapalıyken gitmez | aynı | 0.1.2 |
 | Bildirim uzantısı (iOS) | içerik tam bir kez teslim edilir; başlıktaki paket kimliği UYGULAMANINKİ; `hostAppKey` anahtarı uygulamanın Info.plist'inden okur; uzantısız görsel adresinde içerik türünden uzantı | — | 0.1.2 |
+| Aksiyon düğmeleri (`data.one_dugmeler`) | uzantı düğmeleri bildirim kategorisi olarak kaydeder (aynı düğmeler için kayıtlı kategori yeniden kullanılır; başkasının kategorilerine dokunulmaz; bizimkiler 24'ü aşarsa en eskisi düşer), yazdıktan sonra kümeyi yeniden okur, sonra içeriği teslim eder; `didOpen(response)` dokunulan düğmeyi `opened` olayının `action` alanında bildirir; `link(for:)` düğmenin ya da bildirimin bağlantısını verir | yok (sistem `notification` yükünü düğmesiz gösterir) | 0.2.0 (sunucu: dil başına en çok 3 düğme, kimlik `d1`–`d3`) |
+| Kampanya kimliği (`data.one_kampanya`) | `one_kampanya` okunur, `one_kampanya_id` yedek (0.1.x yalnız eski adı okuyordu; sunucu o adı hiç göndermedi) | aynı | 0.2.0 |
 | Kayıt uçuştayken gelen değişiklik | kaybolmaz: cevap yalnız gönderilen hâl güncelse "bekleyen yok" yazar; uçuşta istenen flush bitince koşar | kaybolmaz (aynı kural; yürütücü sıraya koyar) | 0.1.1 |
 | Olay gövdesi (`POST event`) | `{events: [...]}` parti | aynı | var |
 

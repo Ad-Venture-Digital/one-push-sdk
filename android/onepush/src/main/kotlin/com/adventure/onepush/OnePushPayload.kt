@@ -17,7 +17,10 @@ data class OnePushPayload(
     companion object {
         const val ID = "one_push_id"
         const val TYPE = "one_push_turu"
-        const val CAMPAIGN = "one_kampanya_id"
+        /** Sunucu `one_kampanya` gönderir; `one_kampanya_id` eski addır ve yedek olarak okunur
+         *  (0.1.x yalnız eski adı okuyordu, kampanya kimliği GA4 köprüsüne hiç ulaşmıyordu). */
+        const val CAMPAIGN = "one_kampanya"
+        const val LEGACY_CAMPAIGN = "one_kampanya_id"
         const val DEEP_LINK = "one_deeplink"
         const val IMAGE = "one_image"
         const val TITLE = "one_baslik"
@@ -26,7 +29,7 @@ data class OnePushPayload(
         fun from(data: Map<String, String?>?): OnePushPayload? {
             val id = data?.get(ID)?.takeIf { it.isNotBlank() } ?: return null
             return OnePushPayload(
-                pushId = id, pushType = data[TYPE], campaignId = data[CAMPAIGN],
+                pushId = id, pushType = data[TYPE], campaignId = data[CAMPAIGN] ?: data[LEGACY_CAMPAIGN],
                 deepLink = data[DEEP_LINK], imageUrl = data[IMAGE],
                 title = data[TITLE], body = data[BODY],
             )

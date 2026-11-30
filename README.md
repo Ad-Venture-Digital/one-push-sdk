@@ -1,6 +1,6 @@
 # Ad Venture One Push SDK
 
-**English below · Türkçe aşağıda.** Version 0.1.2 (pre-release, 28 Nov 2026; native cores — the Flutter and React Native bridge packages still carry 0.1.0). Source of truth for decisions and the API contract: `docs/ONE_PUSH_PLANI.md` in the One repository.
+**English below · Türkçe aşağıda.** Version 0.2.0 (pre-release, 30 Nov 2026; native cores — the Flutter and React Native bridge packages still carry 0.1.0). Source of truth for decisions and the API contract: `docs/ONE_PUSH_PLANI.md` in the One repository.
 
 ## English
 
@@ -61,6 +61,8 @@ func userNotificationCenter(_ c: UNUserNotificationCenter, didReceive r: UNNotif
 
 Notification Service Extension (iOS delivery receipts and rich images): in your single NSE call `OnePushNotificationService.process(request, appKey:..., contentHandler:)`; it returns `false` for messages that are not ours so you can chain the other provider.
 
+Action buttons (0.2.0, iOS): a campaign can carry up to three buttons. They need no extra code beyond the two calls you already have — the Notification Service Extension call above registers the buttons before the notification is shown (your own and other providers' notification categories are kept), and `OnePush.didOpen(response)` reports which button was tapped. Every button opens the app. To route the user, ask for the link of what was tapped: `OnePush.link(for: response)` returns the button's own link, or the notification's link when the button has none or the body was tapped; the SDK never opens links itself. Without the extension the notification is shown without buttons. Android does not show buttons yet.
+
 Requirements: iOS 15+. Build and test on a machine without Xcode: `cd ios && swift build && swift run OnePushChecks` (the checks target is an XCTest-shaped runner; with Xcode the same file moves to a test target).
 
 ### Android (Kotlin)
@@ -118,6 +120,8 @@ One Push, [Ad Venture One](https://one.adventuredigital.com) üzerinden yönetil
 Çekirdek **Firebase'e bağımlı değildir**. **Misafir modunda** (varsayılan) mevcut Firebase işleyiciniz token'ı ve mesajı iletir; SDK bildirim delegesini ya da mesaj servisini ele geçirmez, bu yüzden geçiş döneminde başka bir push sağlayıcısıyla birlikte çalışır. Yönlendirme payload'dan: One mesajı `one_push_id` taşır; taşımayan bizim değildir ve dokunulmaz.
 
 Kurulum örnekleri yukarıdaki İngilizce bölümdedir (kod aynı). Gereksinimler: iOS 15+, Android 8 (API 26)+.
+
+Aksiyon düğmeleri (0.2.0, iOS): bir kampanya en çok üç düğme taşıyabilir. Var olan iki çağrının dışında kod gerekmez: bildirim uzantısındaki `OnePushNotificationService.process` çağrısı düğmeleri bildirim gösterilmeden önce kaydeder (uygulamanın ve öteki sağlayıcının bildirim kategorilerine dokunmaz), `OnePush.didOpen(response)` hangi düğmeye dokunulduğunu bildirir. Her düğme uygulamayı açar. Yönlendirme için dokunulan yerin bağlantısı sorulur: `OnePush.link(for: response)` düğmenin kendi bağlantısını, düğmenin bağlantısı yoksa ya da bildirimin gövdesine dokunulduysa bildirimin bağlantısını döner; SDK bağlantıyı kendisi açmaz. Uzantı kurulu değilse bildirim düğmesiz gösterilir. Android'de düğme henüz gösterilmez.
 
 iOS'ta paket depo adresiyle eklenir (Xcode > Add Package Dependencies): ürünler `OnePush` ve, uygulamada Firebase varsa, `OnePushFirebase`. İzin durumu başlangıçta ve uygulama her öne geldiğinde bildirilir; sistem izin sorusunun kapanması öne geliş sayılmadığı için (iOS 27'de ölçüldü) izin isteğinin tamamlanma bloğunda `OnePush.refreshPermissionStatus()` çağrılır. OneSignal 3.x ile yan yana kurulumun delege kuralları İngilizce bölümde, ölçülmüş haliyle yazılıdır.
 

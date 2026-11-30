@@ -75,9 +75,18 @@ public enum OnePush {
 
     #if canImport(UserNotifications)
     /// `userNotificationCenter(_:didReceive:)` içinden tek satır.
+    /// Kullanıcı bir aksiyon düğmesine dokunduysa açılış o düğmenin kimliğiyle bildirilir.
     @discardableResult
     public static func didOpen(_ response: UNNotificationResponse) -> Bool {
-        didOpen(response.notification.request.content.userInfo)
+        client?.handle(response.notification.request.content.userInfo, opened: true,
+                       action: OnePushActions.buttonId(actionIdentifier: response.actionIdentifier)) ?? false
+    }
+
+    /// Dokunulan bildirimin bağlantısı: düğmenin bağlantısı varsa o, yoksa bildirimin bağlantısı.
+    /// SDK bağlantıyı AÇMAZ; uygulama yönlendirmeyi kendi yapar. Bizim bildirimimiz değilse nil.
+    public static func link(for response: UNNotificationResponse) -> URL? {
+        OnePushPayload(userInfo: response.notification.request.content.userInfo)?
+            .link(forButton: OnePushActions.buttonId(actionIdentifier: response.actionIdentifier))
     }
 
     /// İzin isteği. `softPrompt` verilirse önce o çalışır ve `true` dönerse sistem

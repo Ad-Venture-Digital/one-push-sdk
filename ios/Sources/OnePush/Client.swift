@@ -115,17 +115,21 @@ public final class OnePushClient {
     /// Gelen bildirim bizimse işler ve `true` döner; değilse DOKUNMAZ ve `false` döner —
     /// uygulama onu öteki sağlayıcıya verir (misafir modu).
     @discardableResult
-    public func handle(_ userInfo: [AnyHashable: Any], opened: Bool) -> Bool {
+    public func handle(_ userInfo: [AnyHashable: Any], opened: Bool, action: String? = nil) -> Bool {
         guard let p = OnePushPayload(userInfo: userInfo) else { return false }
         guard lock.withLock({ state.consent }) else { return true }
         let t = now()
         if opened {
+            // Düğme kimliği yalnız bu bildirimin taşıdığı bir düğmeyse yazılır.
+            let button = p.buttons.first(where: { $0.id == action })?.id
             lock.withLock { state.lastOpenedPushId = p.pushId; state.lastOpenedAt = t; persistLocked() }
             inbox.upsert(p, at: t, read: true)
-            queue.append(PushEvent(kind: .opened, pushId: p.pushId, eventName: nil, params: nil, ts: t, environment: environment))
+            queue.append(PushEvent(kind: .opened, pushId: p.pushId, eventName: nil, params: nil, ts: t,
+                                   environment: environment, action: button))
             var params = ["push_id": p.pushId]
             if let k = p.pushType { params["push_turu"] = k }
             if let c = p.campaignId { params["kampanya_id"] = c }
+            if let b = button { params["dugme"] = b }
             analyticsLogger?("one_push_open", params)
         } else {
             inbox.upsert(p, at: t, read: false)
@@ -234,6 +238,7 @@ public final class OnePushClient {
             if let p = e.pushId { d["push_id"] = p }
             if let n = e.eventName { d["event_name"] = n }
             if let pr = e.params { d["params"] = pr }
+            if let a = e.action { d["action"] = a }
             return d
         }]
         transport.send(path: "event", method: "POST", body: body, headers: headers()) { [weak self] r in

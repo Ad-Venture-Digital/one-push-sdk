@@ -1,7 +1,7 @@
 import Foundation
 
 /// SDK sürümü — sunucuya `sdk_version` olarak gider.
-public let onePushSDKVersion = "0.1.2"
+public let onePushSDKVersion = "0.2.0"
 
 /// Gönderimde seçilebilen hedef ortam (docs/ONE_PUSH_PLANI.md K16/K26).
 /// SDK ortamı KENDİSİ bildirir; `auto` dışında bir değer yalnız test amaçlı ezmedir.

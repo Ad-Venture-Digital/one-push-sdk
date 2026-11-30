@@ -5,7 +5,11 @@ import Foundation
 public struct OnePushPayload: Equatable {
     public static let idKey = "one_push_id"
     public static let typeKey = "one_push_turu"
-    public static let campaignKey = "one_kampanya_id"
+    /// Sunucu `one_kampanya` gönderir; `one_kampanya_id` eski addır ve yedek olarak okunur
+    /// (0.1.x yalnız eski adı okuyordu, kampanya kimliği GA4 köprüsüne hiç ulaşmıyordu).
+    public static let campaignKey = "one_kampanya"
+    public static let legacyCampaignKey = "one_kampanya_id"
+    public static let buttonsKey = "one_dugmeler"
     public static let deepLinkKey = "one_deeplink"
     public static let imageKey = "one_image"
     public static let inboxTitleKey = "one_baslik"
@@ -18,6 +22,8 @@ public struct OnePushPayload: Equatable {
     public let imageURL: URL?
     public let title: String?
     public let body: String?
+    /// Aksiyon düğmeleri (yoksa boş).
+    public let buttons: [OnePushButton]
 
     /// `userInfo` (APNs) ya da FCM `data` sözlüğünden; işaret yoksa nil.
     public init?(userInfo: [AnyHashable: Any]) {
@@ -25,6 +31,8 @@ public struct OnePushPayload: Equatable {
         pushId = id
         pushType = OnePushPayload.string(userInfo[OnePushPayload.typeKey])
         campaignId = OnePushPayload.string(userInfo[OnePushPayload.campaignKey])
+            ?? OnePushPayload.string(userInfo[OnePushPayload.legacyCampaignKey])
+        buttons = OnePushButton.parse(OnePushPayload.string(userInfo[OnePushPayload.buttonsKey]))
         deepLink = OnePushPayload.string(userInfo[OnePushPayload.deepLinkKey]).flatMap(URL.init(string:))
         imageURL = OnePushPayload.string(userInfo[OnePushPayload.imageKey]).flatMap(URL.init(string:))
         // Başlık/metin: önce bizim alanlarımız, yoksa APNs `aps.alert`.
@@ -36,6 +44,12 @@ public struct OnePushPayload: Equatable {
         }
         title = t
         body = b
+    }
+
+    /// Dokunulan yerin bağlantısı: düğmenin kendi bağlantısı varsa o, yoksa (ya da bildirimin
+    /// gövdesine dokunulduysa) bildirimin bağlantısı. Yönlendirmeyi uygulama yapar.
+    public func link(forButton id: String?) -> URL? {
+        buttons.first(where: { $0.id == id })?.link ?? deepLink
     }
 
     public static func isOnePush(_ userInfo: [AnyHashable: Any]) -> Bool {

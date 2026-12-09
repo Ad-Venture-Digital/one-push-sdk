@@ -1,6 +1,6 @@
 # Ad Venture One Push SDK
 
-**English below · Türkçe aşağıda.** Version 0.3.0 (pre-release, 30 Nov 2026; native cores — the Flutter and React Native bridge packages still carry 0.1.0). Source of truth for decisions and the API contract: `docs/ONE_PUSH_PLANI.md` in the One repository.
+**English below · Türkçe aşağıda.** Version 0.4.0 (pre-release, 9 Dec 2026; native cores — the Flutter and React Native bridge packages still carry 0.1.0). Source of truth for decisions and the API contract: `docs/ONE_PUSH_PLANI.md` in the One repository.
 
 ## English
 
@@ -89,6 +89,8 @@ The list is sent with the registration. In the panel a team member approves the 
 
 Requirements: iOS 15+. Build and test on a machine without Xcode: `cd ios && swift build && swift run OnePushChecks` (the checks target is an XCTest-shaped runner; with Xcode the same file moves to a test target).
 
+App open event (0.4.0, iOS and Android): when the app comes to the foreground the SDK sends a `one_app_open` event by itself, at most once every six hours. The panel uses it for inactivity rules ("users who have not opened the app for N days"). The event carries no fields and is not attributed to a notification. It is not sent while consent is off, and it waits for the push token so the server can tie it to the device. No code is needed; to turn it off pass `autoAppOpen: false` to `OnePushConfig` (the panel then cannot target inactive users of this app), and `appOpenInterval` changes the interval. On Android the SDK listens for the first started screen; receiving a notification in the background does not count as opening the app.
+
 ### Android (Kotlin)
 
 ```kotlin
@@ -158,6 +160,8 @@ Ekranlar ve bağlantılar (0.3.0, iOS ve Android): bildirimin açabileceği ekra
 
 
 iOS'ta paket depo adresiyle eklenir (Xcode > Add Package Dependencies): ürünler `OnePush` ve, uygulamada Firebase varsa, `OnePushFirebase`. İzin durumu başlangıçta ve uygulama her öne geldiğinde bildirilir; sistem izin sorusunun kapanması öne geliş sayılmadığı için (iOS 27'de ölçüldü) izin isteğinin tamamlanma bloğunda `OnePush.refreshPermissionStatus()` çağrılır. OneSignal 3.x ile yan yana kurulumun delege kuralları İngilizce bölümde, ölçülmüş haliyle yazılıdır.
+
+Uygulama açılışı olayı (0.4.0, iOS ve Android): uygulama öne geldiğinde SDK `one_app_open` olayını kendiliğinden gönderir; en çok altı saatte bir. Panel bu olayı hareketsizlik kurallarında kullanır ("uygulamayı N gündür açmayan kullanıcı"). Olay alan taşımaz ve bir bildirime bağlanmaz. Onay kapalıyken gönderilmez; cihaz adresi (token) gelmeden gönderilmez, gelince gider. Kod gerekmez. Kapatmak için `OnePushConfig`e `autoAppOpen: false` verilir (panel o zaman bu uygulamada sessiz kullanıcıyı hedefleyemez); aralık `appOpenInterval` ile değişir. Android'de SDK ilk ekranın başlamasını dinler; arka planda bildirim almak uygulamayı açmak sayılmaz.
 
 ### Firebase adaptörü (isteğe bağlı)
 

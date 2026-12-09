@@ -47,8 +47,9 @@ class OnePushClientTest {
 
     private fun client(env: OnePushEnvironment = OnePushEnvironment.TEST, executor: Executor = direct,
                        appVersion: String = "1.2 (34)", locale: String = "tr_TR",
-                       screens: List<OnePushScreen> = emptyList()): OnePushClient = OnePushClient(
-        config = OnePushConfig(appKey = "app_abc", environment = env, attributionWindowMs = 3_600_000, screens = screens),
+                       screens: List<OnePushScreen> = emptyList(), autoAppOpen: Boolean = true): OnePushClient = OnePushClient(
+        config = OnePushConfig(appKey = "app_abc", environment = env, attributionWindowMs = 3_600_000, screens = screens,
+            autoAppOpen = autoAppOpen, appOpenIntervalMs = 6L * 3_600_000),
         transport = transport, storageDir = dir,
         device = DeviceInfo(appVersion, "14", "Samsung SM-S911B", locale, "Europe/Istanbul"),
         environment = env, bundleId = "com.lumvio.app", now = { clock }, executor = executor,
@@ -278,7 +279,7 @@ class OnePushClientTest {
     @Test fun ekranlar_kayitla_gider_BOS_liste_alani_YAZMAZ_liste_degisince_yeniden_kayit() {
         var c = client(); c.setPushToken("t1")
         assertFalse(transport.calls.last().body.has("screens"))              // bildirmeyen uygulama paneldeki listeyi değiştirmez
-        assertEquals("0.3.0", transport.calls.last().body.getString("sdk_version"))
+        assertEquals("0.4.0", transport.calls.last().body.getString("sdk_version"))
         c = client(screens = ekranlar); c.flush()                            // uygulama güncellendi: ekran bildiriyor
         assertEquals(listOf("POST register", "POST register"), transport.paths())
         val giden = transport.calls.last().body.getJSONArray("screens")
@@ -355,5 +356,77 @@ class OnePushClientTest {
         assertTrue(c.handle(mapOf("one_push_id" to "p2", "one_deeplink" to "app://urun/7"), opened = true))
         assertEquals("7", kapali.first().value)                               // yönlendirme bir ölçüm değildir
         assertEquals(once, transport.calls.size)                             // olay gitmez
+    }
+
+    // ---- uygulama açılışı (0.4.0)
+    private fun olaySayisi() = transport.calls.count { it.path == "event" }
+
+    @Test fun acilis_olayi_ALANSIZ_gider_ve_bir_bildirime_BAGLANMAZ() {
+        val c = client(); c.setPushToken("t")
+        c.handle(mapOf("one_push_id" to "p1"), opened = true)        // dönüşüm penceresi açık: track olsa p1'e bağlanırdı
+        val once = transport.calls.size
+        c.appOpened()
+        assertEquals(once + 1, transport.calls.size)
+        val e = transport.lastEvents()
+        assertEquals(1, e.size)
+        assertEquals("track", e[0].getString("type")); assertEquals("one_app_open", e[0].getString("event_name"))
+        assertEquals("one_app_open", ONE_PUSH_APP_OPEN_EVENT)
+        assertFalse(e[0].has("push_id")); assertFalse(e[0].has("params"))
+        assertEquals("t", transport.calls.last().headers["X-One-Device-Token"])
+        assertEquals(1, transport.calls.count { it.path == "register" })   // açılış yeniden kayıt doğurmaz
+    }
+
+    @Test fun acilis_olayi_ARALIK_dolmadan_yinelenmez_dolunca_gider_yeniden_baslatmada_HATIRLANIR() {
+        val c = client(); c.setPushToken("t")
+        c.appOpened()
+        val ilk = transport.calls.size
+        c.appOpened()
+        clock += 6L * 3_600_000 - 1; c.appOpened()
+        assertEquals(ilk, transport.calls.size)                      // aralık dolmadı
+        val yeniden = client()                                       // süreç yeniden başladı: an diskten okunur
+        yeniden.appOpened()
+        assertEquals(ilk, transport.calls.size)
+        clock += 1; yeniden.appOpened()
+        assertEquals(ilk + 1, transport.calls.size)
+        assertEquals("one_app_open", transport.lastEvents()[0].getString("event_name"))
+        yeniden.appOpened()
+        assertEquals(ilk + 1, transport.calls.size)                  // yeni an yazıldı
+        assertEquals(1, transport.calls.count { it.path == "register" })   // an kaydı yeniden kayıt doğurmaz
+    }
+
+    @Test fun acilis_olayi_TOKEN_gelmeden_GITMEZ_gelince_KAYITTAN_SONRA_bir_kez_gider() {
+        val c = client()
+        c.appOpened()
+        assertTrue(transport.calls.isEmpty()); assertEquals(0, c.queue.count)
+        assertNull(c.snapshot.lastAppOpenAtMs)                       // gönderilmeyen açılış "gönderildi" yazılmaz
+        c.setPushToken("t")
+        assertEquals(listOf("POST register", "POST event"), transport.paths())
+        assertEquals("one_app_open", transport.lastEvents()[0].getString("event_name"))
+        clock += 7L * 3_600_000
+        c.setPushToken("t2")                                         // bekleyen açılış bir kez kullanılır: arka plandaki
+        assertEquals(1, olaySayisi())                                // token yenilemesi "açtı" sayılmaz
+    }
+
+    @Test fun acilis_olayi_ONAY_ya_da_AYAR_KAPALIYKEN_gitmez_ve_BEKLEMEYE_alinmaz() {
+        val kapali = client(autoAppOpen = false)
+        kapali.appOpened()                                           // token yok + ayar kapalı: beklemeye alınmaz
+        kapali.setPushToken("t"); kapali.appOpened()
+        assertEquals(listOf("POST register"), transport.paths())
+        setUp()
+        val c = client(); c.setPushToken("t"); c.setConsent(false)
+        val once = transport.calls.size
+        c.appOpened()
+        assertEquals(once, transport.calls.size); assertEquals(0, c.queue.count)
+        assertNull(c.snapshot.lastAppOpenAtMs)
+        c.setConsent(true); c.appOpened()                            // onay açılınca sıradaki açılış gider
+        assertEquals("one_app_open", transport.lastEvents()[0].getString("event_name"))
+    }
+
+    @Test fun saat_GERI_alinirsa_acilis_olayi_yine_gider() {
+        val c = client(); c.setPushToken("t")
+        c.appOpened()
+        val ilk = transport.calls.size
+        clock -= 86_400_000L; c.appOpened()
+        assertEquals(ilk + 1, transport.calls.size)
     }
 }

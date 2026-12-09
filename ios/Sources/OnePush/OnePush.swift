@@ -25,10 +25,27 @@ public enum OnePush {
         lock.withLock { shared = c }
         c.flush()
         observeForeground()
+        // `start` uygulama zaten öndeyken çağrıldıysa (Flutter / React Native: başlatma arayüz açıldıktan
+        // sonra gelir) "öne geldi" bildirimi çoktan geçmiştir; bu açılış sayılmadan kalmasın.
+        #if canImport(UIKit) && !os(watchOS)
+        DispatchQueue.main.async { if appIsActive() { client?.appOpened() } }
+        #endif
         return c
     }
 
-    /// Uygulama öne geldiğinde izin durumu tazelenir ve bekleyen kuyruk gönderilir.
+    #if canImport(UIKit) && !os(watchOS)
+    /// Uygulama şu an önde mi. Uzantıda (bildirim servis uzantısı) her zaman hayır. Paylaşılan uygulama
+    /// nesnesine adıyla ulaşılır: doğrudan erişim uzantı hedeflerinde derlenmez.
+    private static func appIsActive() -> Bool {
+        guard !Bundle.main.bundlePath.hasSuffix(".appex") else { return false }
+        let sel = NSSelectorFromString("sharedApplication")
+        guard UIApplication.responds(to: sel),
+              let app = UIApplication.perform(sel)?.takeUnretainedValue() as? UIApplication else { return false }
+        return app.applicationState == .active
+    }
+    #endif
+
+    /// Uygulama öne geldiğinde izin durumu tazelenir, açılış olayı yazılır ve bekleyen kuyruk gönderilir.
     /// Sistem izin sorusu kapanınca da uygulama yeniden etkin olur; yani izin cevabı
     /// bir sonraki açılışı beklemeden sunucuya ulaşır. Yalnız bildirim DİNLENİR:
     /// delege ya da yöntem ele geçirilmez (misafir moduyla uyumlu, K12).
@@ -39,6 +56,7 @@ public enum OnePush {
         let token = NotificationCenter.default.addObserver(
             forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
             refreshPermissionStatus()
+            client?.appOpened()
             client?.flush()
         }
         lock.withLock { foregroundObserver = token }
@@ -58,6 +76,9 @@ public enum OnePush {
     public static func setConsent(_ granted: Bool) { client?.setConsent(granted) }
     public static func track(_ event: String, _ params: [String: String] = [:]) { client?.track(event, params: params) }
     public static func flush() { client?.flush() }
+    /// Açılış olayını elle bildirir. SDK bunu uygulama öne gelince kendisi yapar; yalnız kendi yaşam
+    /// döngüsünü yöneten uygulamalar içindir. Aralık kuralı burada da geçerlidir.
+    public static func appOpened() { client?.appOpened() }
 
     /// Payload bizim mi? Misafir modunda uygulamanın yönlendirme kararı.
     public static func isOnePushMessage(_ userInfo: [AnyHashable: Any]) -> Bool { OnePushPayload.isOnePush(userInfo) }

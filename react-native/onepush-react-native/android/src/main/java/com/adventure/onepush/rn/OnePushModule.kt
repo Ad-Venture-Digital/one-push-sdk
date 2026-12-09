@@ -30,6 +30,8 @@ class OnePushModule(private val ctx: ReactApplicationContext) : ReactContextBase
             environment = env,
             guestMode = if (cfg.hasKey("guestMode")) cfg.getBoolean("guestMode") else true,
         ))
+        // Başlatma arayüz açıldıktan sonra gelir: çekirdeğin dinlediği "ekran başladı" bildirimi çoktan geçti.
+        if (currentActivity != null) OnePush.appOpened()
         p.resolve(null)
     }
     @ReactMethod fun setPushToken(t: String, p: Promise) { OnePush.setPushToken(t); p.resolve(null) }

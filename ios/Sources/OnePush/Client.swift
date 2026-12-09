@@ -22,6 +22,8 @@ public final class OnePushClient {
         /// yeniden gider. Eskiden kayıt yalnız durum (token, kullanıcı, etiket…) değişince gidiyordu
         /// ve sunucu güncellenen uygulamanın eski sürümünü göstermeye devam ediyordu (28 Kas 2026).
         var lastSentDigest: String?
+        /// Son gönderilen (kuyruğa giren) `one_app_open` olayının anı; aralık dolmadan yenisi gönderilmez.
+        var lastAppOpenAt: Date?
     }
 
     public let config: OnePushConfig
@@ -40,6 +42,9 @@ public final class OnePushClient {
     private var rerun = false
     /// Durum her değiştiğinde artar; kayıt cevabı geldiğinde gönderilen hâlin hâlâ güncel olup olmadığı bununla anlaşılır.
     private var revision = 0
+    /// Uygulama açıldı ama token henüz yok: olay token gelince gönderilir (tokensiz olay sunucuda
+    /// hiçbir cihaza bağlanamaz, yani "açtı" bilgisi kaybolurdu).
+    private var pendingAppOpen = false
 
     /// GA4 köprüsü: açılışta `one_push_open{push_id, push_turu, kampanya_id}` yazılır.
     /// Firebase adaptörü bunu `Analytics.logEvent` ile bağlar; çekirdek Firebase bilmez.
@@ -83,6 +88,7 @@ public final class OnePushClient {
             $0.token = token
             if $0.previousToken == token { $0.previousToken = nil }
         }
+        if lock.withLock({ pendingAppOpen }) { appOpened() }
     }
     public func setAppInstanceId(_ id: String) { mutate { $0.appInstanceId = id } }
     public func setUserId(_ id: String?) { mutate { $0.userId = id } }
@@ -166,6 +172,29 @@ public final class OnePushClient {
         }
         queue.append(PushEvent(kind: .track, pushId: pid, eventName: event, params: params.isEmpty ? nil : params,
                                ts: t, environment: environment))
+        flush()
+    }
+
+    /// Uygulama öne geldi: `one_app_open` olayı gönderilir. En çok `appOpenInterval`de bir; onay kapalıyken
+    /// ya da `autoAppOpen` kapalıyken gönderilmez. Olay alan taşımaz ve bir bildirime BAĞLANMAZ (bir
+    /// dönüşüm değildir; bağlansaydı her açılış son bildirimin dönüşümü sayılırdı). `OnePush` bunu
+    /// kendisi çağırır; uygulamanın çağırması gerekmez.
+    public func appOpened() {
+        guard config.autoAppOpen else { return }
+        let t = now()
+        let due: Bool = lock.withLock {
+            guard state.consent else { return false }
+            guard state.token != nil else { pendingAppOpen = true; return false }
+            pendingAppOpen = false
+            // Saat geri alındıysa (son > şimdi) aralık ölçülemez: olay gönderilir.
+            if let last = state.lastAppOpenAt, t >= last, t.timeIntervalSince(last) < config.appOpenInterval { return false }
+            state.lastAppOpenAt = t
+            persistLocked()
+            return true
+        }
+        guard due else { return }
+        queue.append(PushEvent(kind: .track, pushId: nil, eventName: onePushAppOpenEvent, params: nil, ts: t,
+                               environment: environment))
         flush()
     }
 

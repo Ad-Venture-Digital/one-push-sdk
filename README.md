@@ -2,6 +2,8 @@
 
 **English below · Türkçe aşağıda.** Version 0.4.0 (pre-release, 9 Dec 2026; native cores — the Flutter and React Native bridge packages still carry 0.1.0). Source of truth for decisions and the API contract: `docs/ONE_PUSH_PLANI.md` in the One repository.
 
+**Step-by-step setup:** [Integration guide (English)](docs/INTEGRATION.md) · [Entegrasyon kılavuzu (Türkçe)](docs/ENTEGRASYON.md). The guides cover the app side, the notification extension, sending from your server and troubleshooting; this page is the reference.
+
 ## English
 
 One Push is the push notification SDK for apps managed through [Ad Venture One](https://one.adventuredigital.com). This repository holds **only the SDK sources and documentation**; no keys, no app-specific configuration. The configuration the One wizard generates lives in your app, not here.
@@ -120,13 +122,13 @@ Thin bridges over the native cores, same surface: `flutter/onepush_flutter` (Met
 
 The SDK reports the build environment itself (`debug` / `test` / `production`): on iOS from the receipt (`sandboxReceipt` = TestFlight), on Android from the installer package. Play internal-test builds look like production on Android; mark those devices as test devices in the One panel. Campaigns in One choose a target environment, so a production audience cannot be hit from a test send by mistake.
 
-### Status (19 Oct 2026)
+### Status (10 Dec 2026)
 
-- iOS core: builds and passes 14 checks on macOS (no Xcode on the build machine yet; device tests pending).
-- Android core: compiles with AGP 8.5.2 / Kotlin 1.9.24 / Gradle 8.9 wrapper (JDK 17); 13 JUnit tests pass on the JVM (`./gradlew :onepush:testDebugUnitTest`). No device test yet.
-- Firebase adapters: Android compiles (AAR); iOS compiles against firebase-ios-sdk 11.15.0 (`cd ios-firebase && swift build`, resolves ~150 MB of Firebase on first run).
+- iOS core: 48 checks pass (`cd ios && swift run OnePushChecks`). Measured on a real phone in production with a TestFlight build: registration, delivery (including with the app closed), opens, action buttons, screen links, server sends and automation. The app open event (0.4.0) has not been measured on a real device yet.
+- Android core: compiles with AGP 8.5.2 / Kotlin 1.9.24 / Gradle 8.9 wrapper (JDK 17); 33 JUnit tests pass on the JVM (`./gradlew :onepush:testDebugUnitTest`). Not measured on a real device. Not published to a package repository; add the module as source (see the integration guide).
+- Firebase adapters: Android compiles (AAR); iOS compiles against firebase-ios-sdk 11.15.0 and runs in production next to the core.
 - Flutter and React Native bridges: written, **not built** (no Flutter / React Native toolchain on the build machine); the Flutter channel test runs with `flutter test`.
-- Not in 0.1: server-side inbox, soft permission prompt UI (hook only), Huawei HMS (out of scope by decision K17), CocoaPods specs for the core (SPM only until the repository is public).
+- Not available: server-side inbox, soft permission prompt UI (hook only), action buttons on Android, Huawei HMS (out of scope by decision K17), CocoaPods specs for the core (SPM only).
 
 ---
 
@@ -145,7 +147,7 @@ One Push, [Ad Venture One](https://one.adventuredigital.com) üzerinden yönetil
 
 Çekirdek **Firebase'e bağımlı değildir**. **Misafir modunda** (varsayılan) mevcut Firebase işleyiciniz token'ı ve mesajı iletir; SDK bildirim delegesini ya da mesaj servisini ele geçirmez, bu yüzden geçiş döneminde başka bir push sağlayıcısıyla birlikte çalışır. Yönlendirme payload'dan: One mesajı `one_push_id` taşır; taşımayan bizim değildir ve dokunulmaz.
 
-Kurulum örnekleri yukarıdaki İngilizce bölümdedir (kod aynı). Gereksinimler: iOS 15+, Android 8 (API 26)+.
+Adım adım kurulum: [entegrasyon kılavuzu](docs/ENTEGRASYON.md). Kısa kod örnekleri yukarıdaki İngilizce bölümdedir (kod aynı). Gereksinimler: iOS 15+, Android 8 (API 26)+.
 
 Aksiyon düğmeleri (0.2.0, iOS): bir kampanya en çok üç düğme taşıyabilir. Var olan iki çağrının dışında kod gerekmez: bildirim uzantısındaki `OnePushNotificationService.process` çağrısı düğmeleri bildirim gösterilmeden önce kaydeder (uygulamanın ve öteki sağlayıcının bildirim kategorilerine dokunmaz), `OnePush.didOpen(response)` hangi düğmeye dokunulduğunu bildirir. Her düğme uygulamayı açar. Yönlendirme için dokunulan yerin bağlantısı sorulur: `OnePush.link(for: response)` düğmenin kendi bağlantısını, düğmenin bağlantısı yoksa ya da bildirimin gövdesine dokunulduysa bildirimin bağlantısını döner; SDK bağlantıyı kendisi açmaz. Uzantı kurulu değilse bildirim düğmesiz gösterilir. Android'de düğme henüz gösterilmez.
 
@@ -175,10 +177,10 @@ Yerel çekirdeklerin üstünde ince köprüler, aynı yüzey: `flutter/onepush_f
 
 SDK derleme ortamını kendisi bildirir (`debug` / `test` / `production`): iOS'ta makbuzdan (`sandboxReceipt` = TestFlight), Android'de yükleyici paketinden. Android'de Play dahili test sürümü mağaza sürümünden ayırt edilemez; o cihazlar One panelinde test cihazı olarak adlandırılır. Kampanyalar One'da hedef ortam seçer; test gönderimi yanlışlıkla üretim kitlesine gidemez.
 
-### Durum (19 Eki 2026)
+### Durum (10 Ara 2026)
 
-- iOS çekirdeği: macOS'ta derleniyor, 14 doğrulama yeşil (derleme makinesinde Xcode yok; cihaz testleri bekliyor).
-- Android çekirdeği: AGP 8.5.2 / Kotlin 1.9.24 / Gradle 8.9 sarmalayıcı (JDK 17) ile derleniyor; 13 JUnit testi JVM'de yeşil (`./gradlew :onepush:testDebugUnitTest`). Cihaz testi henüz yok.
-- Firebase adaptörleri: Android derleniyor (AAR); iOS firebase-ios-sdk 11.15.0 ile derleniyor (`cd ios-firebase && swift build`, ilk koşuda ~150 MB Firebase indirir).
+- iOS çekirdeği: 48 doğrulama geçiyor (`cd ios && swift run OnePushChecks`). TestFlight sürümüyle üretimde gerçek telefonda ölçüldü: kayıt, teslim (uygulama kapalıyken dahil), açılış, aksiyon düğmeleri, ekran bağlantıları, sunucudan gönderim ve otomasyon. Uygulama açılışı olayı (0.4.0) gerçek cihazda henüz ölçülmedi.
+- Android çekirdeği: AGP 8.5.2 / Kotlin 1.9.24 / Gradle 8.9 sarmalayıcı (JDK 17) ile derleniyor; 33 JUnit testi JVM'de geçiyor (`./gradlew :onepush:testDebugUnitTest`). Gerçek cihazda ölçülmedi. Bir paket deposunda yayınlanmadı; modül kaynak olarak eklenir (entegrasyon kılavuzuna bakın).
+- Firebase adaptörleri: Android derleniyor (AAR); iOS firebase-ios-sdk 11.15.0 ile derleniyor ve üretimde çekirdekle birlikte çalışıyor.
 - Flutter ve React Native köprüleri yazıldı, **derlenmedi** (bu makinede Flutter / React Native araç zinciri yok); Flutter kanal testi `flutter test` ile koşar.
-- 0.1'de yok: sunucu tarafı kutu, izin ön ekranı arayüzü (yalnız kanca), Huawei HMS (K17), çekirdek için CocoaPods spec'i (depo açılana kadar yalnız SPM).
+- Yok: sunucu tarafı kutu, izin ön ekranı arayüzü (yalnız kanca), Android'de aksiyon düğmeleri, Huawei HMS (K17), çekirdek için CocoaPods spec'i (yalnız SPM).

@@ -28,6 +28,8 @@ data class RegistrationPayload(
     /** Uygulamanın bildirdiği ekranlar. Boşsa alan gövdeye HİÇ yazılmaz: sunucu "ekran bildirmedi" ile
      *  "ekranı yok" halini ayırır ve bildirmeyen sürümün kaydı paneldeki listeyi değiştirmez. */
     val screens: List<OnePushScreen> = emptyList(),
+    /** Cihazın beyan ettiği yetenekler (`buttons`: yalnız veriyle gelen bildirimi SDK çizer). Boşsa alan yazılmaz. */
+    val capabilities: List<String> = emptyList(),
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("token", token); put("platform", "android")
@@ -42,6 +44,7 @@ data class RegistrationPayload(
         put("environment", environment.wire); put("consent", consent)
         put("permission", permission); put("sdk_version", ONE_PUSH_SDK_VERSION)
         if (screens.isNotEmpty()) put("screens", JSONArray().apply { screens.forEach { put(it.toJson()) } })
+        if (capabilities.isNotEmpty()) put("capabilities", JSONArray(capabilities.sorted()))
     }
 
     /** Gövdenin kararlı özeti (anahtarlar sıralı). `previous_token` özete GİRMEZ: o alan değişim onaylanınca

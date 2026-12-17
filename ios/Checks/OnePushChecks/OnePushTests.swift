@@ -736,6 +736,39 @@ final class OnePushTests: XCTestCase {
         XCTAssertEqual(transport.calls.filter { $0.path == "event" }.count, 1)   // token yenilemesi "açtı" sayılmaz
     }
 
+    func test_bekleyen_acilis_YENIDEN_BASLATMADA_kaybolmaz_token_gelince_bir_kez_gider() {
+        let c = makeClient()
+        c.appOpened()                                                // token yok: beklemeye alınır
+        XCTAssertEqual(c.snapshot.appOpenPending, true)
+        XCTAssertTrue(transport.calls.isEmpty)
+        c.setConsent(true)                                           // onayı yeniden bildirmek beklemeyi düşürmez
+        XCTAssertEqual(c.snapshot.appOpenPending, true)
+        let yeniden = makeClient()                                   // uygulama kapandı; sonraki oturumda açılış çağrısı yok (arka plan)
+        XCTAssertEqual(yeniden.snapshot.appOpenPending, true)
+        yeniden.setPushToken("t")
+        XCTAssertEqual(transport.paths(), ["POST register", "POST event"])
+        XCTAssertEqual(olaylar()[0]["event_name"] as? String, "one_app_open")
+        XCTAssertNil(yeniden.snapshot.appOpenPending)
+        let ucuncu = makeClient()                                    // gönderilen bekleme diskte kalmaz
+        XCTAssertNil(ucuncu.snapshot.appOpenPending)
+        clock = clock.addingTimeInterval(7 * 3600)
+        ucuncu.setPushToken("t2")
+        XCTAssertEqual(transport.calls.filter { $0.path == "event" }.count, 1)
+    }
+
+    func test_bekleyen_acilis_ONAY_KAPANINCA_duser_sonradan_bildirilmez() {
+        let c = makeClient()
+        c.appOpened()
+        XCTAssertEqual(c.snapshot.appOpenPending, true)
+        c.setConsent(false)
+        XCTAssertNil(c.snapshot.appOpenPending)
+        let yeniden = makeClient()                                   // düşen bekleme diske de yazıldı
+        XCTAssertNil(yeniden.snapshot.appOpenPending)
+        yeniden.setConsent(true)
+        yeniden.setPushToken("t")
+        XCTAssertEqual(transport.calls.filter { $0.path == "event" }.count, 0)
+    }
+
     func test_acilis_olayi_ONAY_ya_da_AYAR_KAPALIYKEN_gitmez_ve_BEKLEMEYE_alinmaz() {
         let kapali = makeClient(autoAppOpen: false)
         kapali.appOpened()                                           // token yok + ayar kapalı: beklemeye alınmaz
@@ -815,6 +848,8 @@ final class OnePushTests: XCTestCase {
         ("test_acilis_olayi_ALANSIZ_gider_ve_bir_bildirime_BAGLANMAZ", OnePushTests.test_acilis_olayi_ALANSIZ_gider_ve_bir_bildirime_BAGLANMAZ),
         ("test_acilis_olayi_ARALIK_dolmadan_yinelenmez_dolunca_gider_yeniden_baslatmada_HATIRLANIR", OnePushTests.test_acilis_olayi_ARALIK_dolmadan_yinelenmez_dolunca_gider_yeniden_baslatmada_HATIRLANIR),
         ("test_acilis_olayi_TOKEN_gelmeden_GITMEZ_gelince_KAYITTAN_SONRA_bir_kez_gider", OnePushTests.test_acilis_olayi_TOKEN_gelmeden_GITMEZ_gelince_KAYITTAN_SONRA_bir_kez_gider),
+        ("test_bekleyen_acilis_YENIDEN_BASLATMADA_kaybolmaz_token_gelince_bir_kez_gider", OnePushTests.test_bekleyen_acilis_YENIDEN_BASLATMADA_kaybolmaz_token_gelince_bir_kez_gider),
+        ("test_bekleyen_acilis_ONAY_KAPANINCA_duser_sonradan_bildirilmez", OnePushTests.test_bekleyen_acilis_ONAY_KAPANINCA_duser_sonradan_bildirilmez),
         ("test_acilis_olayi_ONAY_ya_da_AYAR_KAPALIYKEN_gitmez_ve_BEKLEMEYE_alinmaz", OnePushTests.test_acilis_olayi_ONAY_ya_da_AYAR_KAPALIYKEN_gitmez_ve_BEKLEMEYE_alinmaz),
         ("test_saat_GERI_alinirsa_acilis_olayi_yine_gider", OnePushTests.test_saat_GERI_alinirsa_acilis_olayi_yine_gider),
     ]

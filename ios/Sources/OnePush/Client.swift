@@ -24,6 +24,10 @@ public final class OnePushClient {
         var lastSentDigest: String?
         /// Son gönderilen (kuyruğa giren) `one_app_open` olayının anı; aralık dolmadan yenisi gönderilmez.
         var lastAppOpenAt: Date?
+        /// Uygulama açıldı ama token henüz yoktu: olay token gelince gönderilir (tokensiz olay sunucuda hiçbir
+        /// cihaza bağlanamaz). Diskte tutulur: token o oturumda gelmeden uygulama kapanırsa açılış kaybolmaz,
+        /// token sonraki bir oturumda (arka planda da olsa) gelince gider. Eski durum dosyasında yoktur (nil = yok).
+        var appOpenPending: Bool?
     }
 
     public let config: OnePushConfig
@@ -42,10 +46,6 @@ public final class OnePushClient {
     private var rerun = false
     /// Durum her değiştiğinde artar; kayıt cevabı geldiğinde gönderilen hâlin hâlâ güncel olup olmadığı bununla anlaşılır.
     private var revision = 0
-    /// Uygulama açıldı ama token henüz yok: olay token gelince gönderilir (tokensiz olay sunucuda
-    /// hiçbir cihaza bağlanamaz, yani "açtı" bilgisi kaybolurdu).
-    private var pendingAppOpen = false
-
     /// GA4 köprüsü: açılışta `one_push_open{push_id, push_turu, kampanya_id}` yazılır.
     /// Firebase adaptörü bunu `Analytics.logEvent` ile bağlar; çekirdek Firebase bilmez.
     public var analyticsLogger: ((String, [String: String]) -> Void)?
@@ -88,7 +88,7 @@ public final class OnePushClient {
             $0.token = token
             if $0.previousToken == token { $0.previousToken = nil }
         }
-        if lock.withLock({ pendingAppOpen }) { appOpened() }
+        if lock.withLock({ state.appOpenPending == true }) { appOpened() }
     }
     public func setAppInstanceId(_ id: String) { mutate { $0.appInstanceId = id } }
     public func setUserId(_ id: String?) { mutate { $0.userId = id } }
@@ -108,7 +108,9 @@ public final class OnePushClient {
             transport.send(path: "register", method: "DELETE", body: ["token": t], headers: headers()) { _ in }
             return
         }
-        mutate { $0.consent = granted }
+        // Onay kapanınca bekleyen açılış da düşer: onay geri gelince eski açılış bildirilmez. (Bekleyen açılış
+        // yalnız token yokken olur; token varken yukarıdaki dal çalışır ve orada bekleyen bir şey bulunmaz.)
+        mutate { $0.consent = granted; if !granted { $0.appOpenPending = nil } }
     }
 
     private func mutate(_ change: (inout State) -> Void) {
@@ -184,10 +186,15 @@ public final class OnePushClient {
         let t = now()
         let due: Bool = lock.withLock {
             guard state.consent else { return false }
-            guard state.token != nil else { pendingAppOpen = true; return false }
-            pendingAppOpen = false
+            guard state.token != nil else {
+                if state.appOpenPending != true { state.appOpenPending = true; persistLocked() }
+                return false
+            }
             // Saat geri alındıysa (son > şimdi) aralık ölçülemez: olay gönderilir.
             if let last = state.lastAppOpenAt, t >= last, t.timeIntervalSince(last) < config.appOpenInterval { return false }
+            // Bekleyen açılış yalnız hiç gönderim yapılmamışken olur (token bir kez gelince geri gitmez),
+            // yani buraya ulaşır ve aşağıdaki yazımla birlikte diskten de düşer.
+            state.appOpenPending = nil
             state.lastAppOpenAt = t
             persistLocked()
             return true

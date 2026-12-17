@@ -407,6 +407,38 @@ class OnePushClientTest {
         assertEquals(1, olaySayisi())                                // token yenilemesi "açtı" sayılmaz
     }
 
+    @Test fun bekleyen_acilis_YENIDEN_BASLATMADA_kaybolmaz_token_gelince_bir_kez_gider() {
+        val c = client()
+        c.appOpened()                                                // token yok: beklemeye alınır
+        assertTrue(c.snapshot.appOpenPending); assertTrue(transport.calls.isEmpty())
+        c.setConsent(true)                                           // onayı yeniden bildirmek beklemeyi düşürmez
+        assertTrue(c.snapshot.appOpenPending)
+        val yeniden = client()                                       // uygulama kapandı; sonraki oturumda açılış çağrısı yok (arka plan)
+        assertTrue(yeniden.snapshot.appOpenPending)
+        yeniden.setPushToken("t")
+        assertEquals(listOf("POST register", "POST event"), transport.paths())
+        assertEquals("one_app_open", transport.lastEvents()[0].getString("event_name"))
+        assertFalse(yeniden.snapshot.appOpenPending)
+        val ucuncu = client()                                        // gönderilen bekleme diskte kalmaz
+        assertFalse(ucuncu.snapshot.appOpenPending)
+        clock += 7L * 3_600_000
+        ucuncu.setPushToken("t2")
+        assertEquals(1, olaySayisi())
+    }
+
+    @Test fun bekleyen_acilis_ONAY_KAPANINCA_duser_sonradan_bildirilmez() {
+        val c = client()
+        c.appOpened()
+        assertTrue(c.snapshot.appOpenPending)
+        c.setConsent(false)
+        assertFalse(c.snapshot.appOpenPending)
+        val yeniden = client()                                       // düşen bekleme diske de yazıldı
+        assertFalse(yeniden.snapshot.appOpenPending)
+        yeniden.setConsent(true)
+        yeniden.setPushToken("t")
+        assertEquals(0, olaySayisi())
+    }
+
     @Test fun acilis_olayi_ONAY_ya_da_AYAR_KAPALIYKEN_gitmez_ve_BEKLEMEYE_alinmaz() {
         val kapali = client(autoAppOpen = false)
         kapali.appOpened()                                           // token yok + ayar kapalı: beklemeye alınmaz

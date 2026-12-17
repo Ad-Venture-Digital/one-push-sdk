@@ -39,6 +39,10 @@ class OnePushClient(
         var lastSentDigest: String? = null,
         /** Son gönderilen (kuyruğa giren) `one_app_open` olayının anı; aralık dolmadan yenisi gönderilmez. */
         var lastAppOpenAtMs: Long? = null,
+        /** Uygulama açıldı ama token henüz yoktu: olay token gelince gönderilir (tokensiz olay sunucuda hiçbir cihaza
+         *  bağlanamaz). Diskte tutulur: token o oturumda gelmeden uygulama kapanırsa açılış kaybolmaz, token sonraki
+         *  bir oturumda (arka planda da olsa) gelince gider. */
+        var appOpenPending: Boolean = false,
     )
 
     private val stateFile = File(storageDir.apply { mkdirs() }, "state.json")
@@ -48,10 +52,6 @@ class OnePushClient(
     private var state: State = loadState()
     /** Durum her değiştiğinde artar: kayıt cevabı geldiğinde gönderilen hâlin hâlâ güncel olup olmadığı bununla anlaşılır. */
     private var revision = 0
-    /** Uygulama açıldı ama token henüz yok: olay token gelince gönderilir (tokensiz olay sunucuda hiçbir cihaza
-     *  bağlanamaz, yani "açtı" bilgisi kaybolurdu). */
-    private var pendingAppOpen = false
-
     /** GA4 köprüsü: açılışta one_push_open{push_id, push_turu, kampanya_id}. Firebase adaptörü bağlar. */
     var analyticsLogger: ((String, Map<String, String>) -> Unit)? = null
 
@@ -67,7 +67,7 @@ class OnePushClient(
             it.token = token
             if (it.previousToken == token) it.previousToken = null
         }
-        if (synchronized(lock) { pendingAppOpen }) appOpened()
+        if (synchronized(lock) { state.appOpenPending }) appOpened()
     }
     fun setAppInstanceId(id: String) = mutate { it.appInstanceId = id }
     fun setUserId(id: String?) = mutate { it.userId = id }
@@ -85,7 +85,9 @@ class OnePushClient(
             executor.execute { transport.send("register", "DELETE", JSONObject().put("token", token), headers()) }
             return
         }
-        mutate { it.consent = granted }
+        // Onay kapanınca bekleyen açılış da düşer: onay geri gelince eski açılış bildirilmez. (Bekleyen açılış
+        // yalnız token yokken olur; token varken yukarıdaki dal çalışır ve orada bekleyen bir şey bulunmaz.)
+        mutate { it.consent = granted; if (!granted) it.appOpenPending = false }
     }
 
     private fun mutate(change: (State) -> Unit) {
@@ -150,11 +152,16 @@ class OnePushClient(
         val t = now()
         val due = synchronized(lock) {
             if (!state.consent) return@synchronized false
-            if (state.token == null) { pendingAppOpen = true; return@synchronized false }
-            pendingAppOpen = false
+            if (state.token == null) {
+                if (!state.appOpenPending) { state.appOpenPending = true; persistLocked() }
+                return@synchronized false
+            }
             // Saat geri alındıysa (son > şimdi) aralık ölçülemez: olay gönderilir.
             val last = state.lastAppOpenAtMs
             if (last != null && t >= last && t - last < config.appOpenIntervalMs) return@synchronized false
+            // Bekleyen açılış yalnız hiç gönderim yapılmamışken olur (token bir kez gelince geri gitmez),
+            // yani buraya ulaşır ve aşağıdaki yazımla birlikte diskten de düşer.
+            state.appOpenPending = false
             state.lastAppOpenAtMs = t
             persistLocked()
             true
@@ -230,7 +237,7 @@ class OnePushClient(
         put("consent", state.consent); put("permission", state.permission)
         put("last_opened_push_id", state.lastOpenedPushId); put("last_opened_at", state.lastOpenedAtMs)
         put("registration_pending", state.registrationPending); put("last_sent_digest", state.lastSentDigest)
-        put("last_app_open_at", state.lastAppOpenAtMs)
+        put("last_app_open_at", state.lastAppOpenAtMs); put("app_open_pending", state.appOpenPending)
     }.toString()
 
     private fun persistLocked() {
@@ -255,6 +262,7 @@ class OnePushClient(
             registrationPending = o.optBoolean("registration_pending", false),
             lastSentDigest = o.nullStr("last_sent_digest"),
             lastAppOpenAtMs = if (o.isNull("last_app_open_at")) null else o.getLong("last_app_open_at"),
+            appOpenPending = o.optBoolean("app_open_pending", false),
         )
     }.getOrElse { State() }
 }

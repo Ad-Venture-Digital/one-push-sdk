@@ -11,7 +11,7 @@ What has been measured on a real device, and what has only been compiled:
 | Platform | Status |
 |---|---|
 | iOS (Swift) | Measured on a real phone in production: registration, delivery (including with the app closed), opens, action buttons, screen links, server sends, automation. The app open event (0.4.0) has not been measured on a real device yet. |
-| Android (Kotlin) | Compiles, core tests pass on the JVM. Not measured on a real device. The package is not published to a repository yet; the module is added as source. No action buttons on Android. |
+| Android (Kotlin) | Compiles, core tests pass on the JVM. Not measured on a real device. The package is not published to a repository yet; the module is added as source. Action buttons arrived in 0.5.0 and are opt-in (3.6). |
 | Flutter, React Native | Bridges are written, not built. |
 
 Plan a new integration accordingly: iOS works end to end today; on Android and the bridges your first integration is also the first measurement.
@@ -295,7 +295,30 @@ OnePush.track("add_to_cart", mapOf("amount" to "499.90"))
 OnePush.setConsent(false)
 ```
 
-The rules are the same as on iOS (2.8–2.11). Differences: action buttons are not shown; delivery is reported only when the messaging service is called; a Play internal-test build cannot be told apart from the store build, so name those devices as test devices in the panel.
+The rules are the same as on iOS (2.8–2.11). Differences: action buttons are turned on separately (3.6); delivery is reported only when the messaging service is called; a Play internal-test build cannot be told apart from the store build, so name those devices as test devices in the panel.
+
+### 3.6 Action buttons (optional)
+
+Android's system tray shows a notification that arrives with a `notification` payload by itself and cannot add buttons to it. So for a notification with buttons the server sends a data-only message and the SDK draws the notification, buttons and image included. This path opens only if your app declares it:
+
+```kotlin
+OnePush.start(this, OnePushConfig(
+    appKey = "<app key>",
+    drawNotifications = true,                 // the SDK draws notifications that have buttons
+    smallIcon = R.drawable.ic_notification,   // single-colour icon; the app icon is used if omitted
+))
+```
+
+Make sure two things are true before you turn it on:
+
+1. `OnePush.start(...)` is called in `Application.onCreate`. A message can wake the app process in the background, with no screen open.
+2. Every received message reaches the SDK: you use `OnePushMessagingService`, or your own service calls `OnePush.handle(message.data)` for every message (3.3).
+
+If you turn it on without meeting both, a notification with buttons is not shown in the background at all. An app that has not turned it on keeps getting the notification as before, without buttons. Notifications without buttons are not affected.
+
+Taps need no new code: the body and every button open your launcher activity, the `OnePush.handleIntent(intent)` call from 3.4 reports the tapped button and calls `onLink` with the button's link. `link.buttonId` tells which button it was; if the button has no link of its own you get the notification's link.
+
+Not measured on a real Android device yet.
 
 ## 4. Flutter and React Native
 
@@ -425,6 +448,8 @@ The SDK does not read the advertising id (IDFA / GAID), location, contacts or an
 | The device does not appear in the panel | Is an FCM token arriving (APNs key in Firebase, Push Notifications capability). Is the app key correct. Does the package name match the wizard (`403 paket_uyusmuyor`). |
 | Notifications arrive but no delivery receipt (iOS) | Is the notification extension installed, is the extension target linked to the `OnePush` product, is `OnePushAppKey` in the app's Info.plist. |
 | No image or buttons (iOS) | Same: the notification extension. |
+| No buttons (Android) | Is `drawNotifications = true` set, and is that build on the device (the registration carries this). Is the SDK 0.5.0 or later. |
+| A notification with buttons never arrives while the app is closed (Android) | Is `OnePush.start` in `Application.onCreate`; does the messaging service pass every message to `OnePush.handle` (3.6). |
 | The permission answer reaches the panel late | Is `OnePush.refreshPermissionStatus()` called in the permission request's completion handler. |
 | A screen cannot be picked in a campaign | The screen may be waiting for approval in the panel. Does that app version declare the screen. |
 | Tapping a link does not open the screen | Was the `onLink` hook set after `start`. Is the target kept during a cold start. |

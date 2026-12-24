@@ -129,10 +129,10 @@ Thin bridges over the native cores, same surface: `flutter/onepush_flutter` (Met
 
 The SDK reports the build environment itself (`debug` / `test` / `production`): on iOS from the receipt (`sandboxReceipt` = TestFlight), on Android from the installer package. Play internal-test builds look like production on Android; mark those devices as test devices in the One panel. Campaigns in One choose a target environment, so a production audience cannot be hit from a test send by mistake.
 
-### Status (10 Dec 2026)
+### Status (25 Dec 2026)
 
-- iOS core: 48 checks pass (`cd ios && swift run OnePushChecks`). Measured on a real phone in production with a TestFlight build: registration, delivery (including with the app closed), opens, action buttons, screen links, server sends and automation. The app open event (0.4.0) has not been measured on a real device yet.
-- Android core: compiles with AGP 8.5.2 / Kotlin 1.9.24 / Gradle 8.9 wrapper (JDK 17); 33 JUnit tests pass on the JVM (`./gradlew :onepush:testDebugUnitTest`). Not measured on a real device. Not published to a package repository; add the module as source (see the integration guide).
+- iOS core: the checks pass (`cd ios && swift run OnePushChecks`). Measured on a real phone in production with a TestFlight build: registration, delivery (including with the app closed), opens, action buttons, screen links, server sends and automation. The app open event (0.4.0) has not been measured on a real device yet.
+- Android core: compiles with AGP 8.5.2 / Kotlin 1.9.24 / Gradle 8.9 wrapper (JDK 17); the JUnit tests pass on the JVM (`./gradlew :onepush:testDebugUnitTest`). Not measured on a real device; this includes action buttons (0.5.0). Not published to a package repository; add the module as source (see the integration guide).
 - Firebase adapters: Android compiles (AAR); iOS compiles against firebase-ios-sdk 11.15.0 and runs in production next to the core.
 - Flutter and React Native bridges: written, **not built** (no Flutter / React Native toolchain on the build machine); the Flutter channel test runs with `flutter test`.
 - Not available: server-side inbox, soft permission prompt UI (hook only), action buttons on Android, Huawei HMS (out of scope by decision K17), CocoaPods specs for the core (SPM only).
@@ -191,10 +191,10 @@ Yerel çekirdeklerin üstünde ince köprüler, aynı yüzey: `flutter/onepush_f
 
 SDK derleme ortamını kendisi bildirir (`debug` / `test` / `production`): iOS'ta makbuzdan (`sandboxReceipt` = TestFlight), Android'de yükleyici paketinden. Android'de Play dahili test sürümü mağaza sürümünden ayırt edilemez; o cihazlar One panelinde test cihazı olarak adlandırılır. Kampanyalar One'da hedef ortam seçer; test gönderimi yanlışlıkla üretim kitlesine gidemez.
 
-### Durum (10 Ara 2026)
+### Durum (25 Ara 2026)
 
-- iOS çekirdeği: 48 doğrulama geçiyor (`cd ios && swift run OnePushChecks`). TestFlight sürümüyle üretimde gerçek telefonda ölçüldü: kayıt, teslim (uygulama kapalıyken dahil), açılış, aksiyon düğmeleri, ekran bağlantıları, sunucudan gönderim ve otomasyon. Uygulama açılışı olayı (0.4.0) gerçek cihazda henüz ölçülmedi.
-- Android çekirdeği: AGP 8.5.2 / Kotlin 1.9.24 / Gradle 8.9 sarmalayıcı (JDK 17) ile derleniyor; 33 JUnit testi JVM'de geçiyor (`./gradlew :onepush:testDebugUnitTest`). Gerçek cihazda ölçülmedi. Bir paket deposunda yayınlanmadı; modül kaynak olarak eklenir (entegrasyon kılavuzuna bakın).
+- iOS çekirdeği: doğrulamalar geçiyor (`cd ios && swift run OnePushChecks`). TestFlight sürümüyle üretimde gerçek telefonda ölçüldü: kayıt, teslim (uygulama kapalıyken dahil), açılış, aksiyon düğmeleri, ekran bağlantıları, sunucudan gönderim ve otomasyon. Uygulama açılışı olayı (0.4.0) gerçek cihazda henüz ölçülmedi.
+- Android çekirdeği: AGP 8.5.2 / Kotlin 1.9.24 / Gradle 8.9 sarmalayıcı (JDK 17) ile derleniyor; JUnit testleri JVM'de geçiyor (`./gradlew :onepush:testDebugUnitTest`). Gerçek cihazda ölçülmedi; aksiyon düğmeleri (0.5.0) buna dahil. Bir paket deposunda yayınlanmadı; modül kaynak olarak eklenir (entegrasyon kılavuzuna bakın).
 - Firebase adaptörleri: Android derleniyor (AAR); iOS firebase-ios-sdk 11.15.0 ile derleniyor ve üretimde çekirdekle birlikte çalışıyor.
 - Flutter ve React Native köprüleri yazıldı, **derlenmedi** (bu makinede Flutter / React Native araç zinciri yok); Flutter kanal testi `flutter test` ile koşar.
 - Yok: sunucu tarafı kutu, izin ön ekranı arayüzü (yalnız kanca), Android'de aksiyon düğmeleri, Huawei HMS (K17), çekirdek için CocoaPods spec'i (yalnız SPM).

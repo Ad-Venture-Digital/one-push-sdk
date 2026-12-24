@@ -46,8 +46,9 @@ public enum OnePush {
     #endif
 
     /// Uygulama öne geldiğinde izin durumu tazelenir, açılış olayı yazılır ve bekleyen kuyruk gönderilir.
-    /// Sistem izin sorusu kapanınca da uygulama yeniden etkin olur; yani izin cevabı
-    /// bir sonraki açılışı beklemeden sunucuya ulaşır. Yalnız bildirim DİNLENİR:
+    /// Sistem izin sorusunun kapanması "öne geldi" bildirimi ÜRETMEZ (iOS 27'de ölçüldü); izni kendi koduyla
+    /// isteyen uygulama cevabı `refreshPermissionStatus()` ile bildirir, yoksa cevap bir sonraki öne gelişte
+    /// ulaşır (`requestPermission` bunu kendisi yapar). Yalnız bildirim DİNLENİR:
     /// delege ya da yöntem ele geçirilmez (misafir moduyla uyumlu, K12).
     private static func observeForeground() {
         #if canImport(UIKit) && canImport(UserNotifications) && !os(watchOS)

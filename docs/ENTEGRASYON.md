@@ -11,7 +11,7 @@ Neyin gerçek cihazda ölçüldüğü, neyin yalnız derlendiği:
 | Platform | Durum |
 |---|---|
 | iOS (Swift) | Üretimde gerçek telefonda ölçüldü: kayıt, teslim (uygulama kapalıyken dahil), açılış, aksiyon düğmeleri, ekran bağlantıları, sunucudan gönderim, otomasyon. Uygulama açılışı olayı (0.4.0) gerçek cihazda henüz ölçülmedi. |
-| Android (Kotlin) | Derleniyor, çekirdek testleri JVM'de geçiyor. Gerçek cihazda ölçülmedi. Paket henüz bir depoda yayınlanmadı; modül kaynak olarak eklenir. Aksiyon düğmeleri Android'de yok. |
+| Android (Kotlin) | Derleniyor, çekirdek testleri JVM'de geçiyor. Gerçek cihazda ölçülmedi. Paket henüz bir depoda yayınlanmadı; modül kaynak olarak eklenir. Aksiyon düğmeleri 0.5.0 ile geldi ve isteğe bağlıdır (3.6). |
 | Flutter, React Native | Köprüler yazıldı, derlenmedi. |
 
 Yeni bir kurulumda sırayı buna göre seçin: iOS bugün uçtan uca çalışıyor; Android ve köprülerde ilk kurulum aynı zamanda ilk ölçümdür.
@@ -295,7 +295,30 @@ OnePush.track("add_to_cart", mapOf("tutar" to "499.90"))
 OnePush.setConsent(false)
 ```
 
-Kurallar iOS ile aynıdır (2.8–2.11). Farklar: aksiyon düğmeleri gösterilmez; teslim bilgisi yalnız mesaj servisi çağrıldığında gelir; Play dahili test sürümü mağaza sürümünden ayırt edilemez, o cihazları panelde test cihazı olarak adlandırın.
+Kurallar iOS ile aynıdır (2.8–2.11). Farklar: aksiyon düğmeleri ayrıca açılır (3.6); teslim bilgisi yalnız mesaj servisi çağrıldığında gelir; Play dahili test sürümü mağaza sürümünden ayırt edilemez, o cihazları panelde test cihazı olarak adlandırın.
+
+### 3.6 Aksiyon düğmeleri (isteğe bağlı)
+
+Android, `notification` yüküyle gelen bildirimi kendisi gösterir ve ona düğme ekleyemez. Bu yüzden düğmeli bildirimi sunucu yalnız veriyle gönderir ve bildirimi düğmeleri ve görseliyle SDK çizer. Bu yol, uygulamanız bunu açıkça bildirirse açılır:
+
+```kotlin
+OnePush.start(this, OnePushConfig(
+    appKey = "<uygulama anahtarı>",
+    drawNotifications = true,                 // düğmeli bildirimi SDK çizer
+    smallIcon = R.drawable.ic_notification,   // tek renkli simge; verilmezse uygulamanın simgesi
+))
+```
+
+Açmadan önce iki şeyin doğru olduğundan emin olun:
+
+1. `OnePush.start(...)` `Application.onCreate` içinde çağrılıyor. Mesaj, hiçbir ekran açık değilken uygulama sürecini arka planda uyandırabilir.
+2. Gelen her mesaj SDK'ya ulaşıyor: `OnePushMessagingService` kullanıyorsunuz ya da kendi servisiniz her mesajda `OnePush.handle(message.data)` çağırıyor (3.3).
+
+Bu iki şart sağlanmadan açarsanız düğmeli bildirim arka planda hiç görünmez. Açmayan uygulamaya bildirim eskisi gibi, düğmesiz gelir. Düğmesiz bildirimler bu ayardan etkilenmez.
+
+Dokunuş için yeni kod gerekmez: gövde ve her düğme başlatıcı ekranınızı açar, 3.4'teki `OnePush.handleIntent(intent)` çağrısı dokunulan düğmeyi bildirir ve `onLink` kancasını düğmenin bağlantısıyla çağırır. Hangi düğme olduğu `link.buttonId` alanındadır; düğmenin kendi bağlantısı yoksa bildirimin bağlantısı gelir.
+
+Gerçek Android cihazda henüz ölçülmedi.
 
 ## 4. Flutter ve React Native
 
@@ -423,6 +446,8 @@ SDK reklam kimliği (IDFA / GAID), konum, kişi listesi ya da uygulamanın başk
 | Cihaz panelde görünmüyor | FCM adresi geliyor mu (Firebase'de APNs anahtarı, Push Notifications yeteneği). Uygulama anahtarı doğru mu. Paket adı sihirbazdakiyle aynı mı (`403 paket_uyusmuyor`). |
 | Bildirim geliyor, teslim bilgisi gelmiyor (iOS) | Bildirim uzantısı kurulu mu, uzantı hedefi `OnePush` ürününe bağlı mı, `OnePushAppKey` uygulamanın Info.plist'inde mi. |
 | Görsel ya da düğme görünmüyor (iOS) | Aynı: bildirim uzantısı. |
+| Düğme görünmüyor (Android) | `drawNotifications = true` verildi mi ve uygulamanın o sürümü cihazda mı (kayıt bu bilgiyi taşır). SDK 0.5.0 ya da üstü mü. |
+| Düğmeli bildirim uygulama kapalıyken hiç gelmiyor (Android) | `OnePush.start` `Application.onCreate` içinde mi; mesaj servisi her mesajı `OnePush.handle` çağrısına veriyor mu (3.6). |
 | İzin cevabı panele geç düşüyor | İzin isteğinin tamamlanma bloğunda `OnePush.refreshPermissionStatus()` çağrılıyor mu. |
 | Ekran kampanyada seçilemiyor | Ekran panelde onay bekliyor olabilir. Uygulamanın o sürümü ekranı bildiriyor mu. |
 | Bağlantıya dokununca ekran açılmıyor | `onLink` kancası `start` çağrısından sonra kuruldu mu. Soğuk açılışta hedef bekletiliyor mu. |

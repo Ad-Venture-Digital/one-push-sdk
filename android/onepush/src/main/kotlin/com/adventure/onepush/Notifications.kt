@@ -9,6 +9,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.drawable.Icon
+import android.os.Looper
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -33,7 +34,21 @@ object OnePushNotifications {
         return if (own != 0) own else android.R.drawable.ic_dialog_info
     }
 
+    /**
+     * Bildirimi çizer. Görsel varsa önce indirilir; Android ana iş parçacığında ağ çağrısına izin vermez, bu yüzden
+     * ana iş parçacığından çağrıldıysa indirme ve çizim arka planda yapılır (yoksa görsel sessizce düşerdi).
+     * Görselsiz bildirim ve arka plandan gelen çağrı (mesaj servisi) olduğu yerde çizilir.
+     */
     fun show(context: Context, payload: OnePushPayload, smallIcon: Int, channelName: String = "Bildirimler") {
+        val gorselVar = !payload.imageUrl.isNullOrBlank()
+        if (gorselVar && Looper.myLooper() == Looper.getMainLooper()) {
+            Thread({ runCatching { draw(context, payload, smallIcon, channelName) } }, "onepush-bildirim").start()
+            return
+        }
+        draw(context, payload, smallIcon, channelName)
+    }
+
+    private fun draw(context: Context, payload: OnePushPayload, smallIcon: Int, channelName: String) {
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
         if (nm.getNotificationChannel(CHANNEL_ID) == null) {
             nm.createNotificationChannel(NotificationChannel(CHANNEL_ID, channelName, NotificationManager.IMPORTANCE_DEFAULT))

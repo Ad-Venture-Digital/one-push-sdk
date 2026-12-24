@@ -45,6 +45,11 @@ class OnePushClient(
         var appOpenPending: Boolean = false,
     )
 
+    companion object {
+        /** Kayıtta beyan edilen yetenek: yalnız veriyle gelen bildirimi (düğmeli bildirim) SDK çizer. */
+        const val CAPABILITY_BUTTONS = "buttons"
+    }
+
     private val stateFile = File(storageDir.apply { mkdirs() }, "state.json")
     internal val queue = EventQueue(storageDir)
     internal val inbox = InboxStore(storageDir)
@@ -59,6 +64,10 @@ class OnePushClient(
      *  uygulama burada kendi ekranına gider ve bağlantıyı atıf SDK'sına verir. Onay kapalıyken de çağrılır:
      *  yönlendirme bir ölçüm değildir. */
     @Volatile var onLink: ((OnePushLink) -> Unit)? = null
+
+    /** Sunucunun yalnız veriyle gönderdiği bildirimi çizen kanca (`OnePush.start` kurar). Çekirdek Android'in
+     *  bildirim arayüzünü bilmez; kanca yoksa bildirim çizilmez. */
+    @Volatile var displayer: ((OnePushPayload) -> Unit)? = null
 
     // ---- kimlik ve özellikler
     fun setPushToken(token: String) {
@@ -102,15 +111,19 @@ class OnePushClient(
 
     // ---- push olayları
     /** Bizimse işler ve true döner; değilse DOKUNMAZ ve false döner (misafir modu). */
-    fun handle(data: Map<String, String?>?, opened: Boolean): Boolean {
+    fun handle(data: Map<String, String?>?, opened: Boolean, action: String? = null): Boolean {
         val p = OnePushPayload.from(data) ?: return false
-        if (opened) openedLink(p)?.let { onLink?.invoke(it) }
+        // Yalnız bildirimin kendi düğmelerinden biri kabul edilir: tanınmayan kimlik gövdeye dokunuş sayılır.
+        val button = p.buttons.firstOrNull { it.id == action }?.id
+        if (opened) openedLink(p, button)?.let { onLink?.invoke(it) }
+        // Çizim bir ölçüm değildir: onay kapalıyken de yapılır (bildirim cihaza ulaştıysa kullanıcı onu görmeli).
+        else if (p.display) displayer?.invoke(p)
         if (!synchronized(lock) { state.consent }) return true
         val t = now()
         if (opened) {
             synchronized(lock) { state.lastOpenedPushId = p.pushId; state.lastOpenedAtMs = t; persistLocked() }
             inbox.upsert(p, t, read = true)
-            queue.append(PushEvent(EventKind.OPENED, p.pushId, null, null, t, environment))
+            queue.append(PushEvent(EventKind.OPENED, p.pushId, null, null, t, environment, action = button))
             val params = LinkedHashMap<String, String>()
             params["push_id"] = p.pushId
             p.pushType?.let { params["push_turu"] = it }
@@ -124,11 +137,13 @@ class OnePushClient(
         return true
     }
 
-    private fun openedLink(p: OnePushPayload): OnePushLink? =
-        p.deepLink?.takeIf { it.isNotBlank() }?.let { OnePushLinks.resolve(it, config.screens) }
+    private fun openedLink(p: OnePushPayload, button: String? = null): OnePushLink? =
+        p.linkFor(button)?.let { OnePushLinks.resolve(it, config.screens).copy(buttonId = button) }
 
-    /** Bildirimin bağlantısı ve eşleştiği ekran; bizim bildirimimiz değilse ya da bağlantı yoksa null. */
-    fun linkFor(data: Map<String, String?>?): OnePushLink? = OnePushPayload.from(data)?.let { openedLink(it) }
+    /** Bildirimin (ya da `action` kimlikli düğmesinin) bağlantısı ve eşleştiği ekran; bizim bildirimimiz değilse
+     *  ya da bağlantı yoksa null. */
+    fun linkFor(data: Map<String, String?>?, action: String? = null): OnePushLink? =
+        OnePushPayload.from(data)?.let { p -> openedLink(p, p.buttons.firstOrNull { it.id == action }?.id) }
 
     /** Dönüşüm kancası: son açılıştan attributionWindow içindeyse o push'a bağlanır. */
     fun track(event: String, params: Map<String, String> = emptyMap()) {
@@ -187,7 +202,7 @@ class OnePushClient(
         val t = state.token ?: return null
         RegistrationPayload(t, state.appInstanceId, state.userId, LinkedHashMap(state.attributes), ArrayList(state.tags),
             device, environment, state.consent, state.permission, previousToken = state.previousToken,
-            screens = config.screens)
+            screens = config.screens, capabilities = if (config.drawNotifications) listOf(CAPABILITY_BUTTONS) else emptyList())
     }
 
     /** Önce bekleyen kayıt, sonra olay partileri; başarısız parti kuyrukta kalır. */

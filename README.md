@@ -1,6 +1,6 @@
 # Ad Venture One Push SDK
 
-**English below · Türkçe aşağıda.** Version 0.4.0 (pre-release, 9 Dec 2026; native cores — the Flutter and React Native bridge packages still carry 0.1.0). Source of truth for decisions and the API contract: `docs/ONE_PUSH_PLANI.md` in the One repository.
+**English below · Türkçe aşağıda.** Version 0.5.0 (pre-release, 17 Dec 2026; native cores — the Flutter and React Native bridge packages still carry 0.1.0). Source of truth for decisions and the API contract: `docs/ONE_PUSH_PLANI.md` in the One repository.
 
 ## English
 
@@ -61,7 +61,14 @@ func userNotificationCenter(_ c: UNUserNotificationCenter, didReceive r: UNNotif
 
 Notification Service Extension (iOS delivery receipts and rich images): in your single NSE call `OnePushNotificationService.process(request, appKey:..., contentHandler:)`; it returns `false` for messages that are not ours so you can chain the other provider.
 
-Action buttons (0.2.0, iOS): a campaign can carry up to three buttons. They need no extra code beyond the two calls you already have — the Notification Service Extension call above registers the buttons before the notification is shown (your own and other providers' notification categories are kept), and `OnePush.didOpen(response)` reports which button was tapped. Every button opens the app. To route the user, ask for the link of what was tapped: `OnePush.link(for: response)` returns the button's own link, or the notification's link when the button has none or the body was tapped; the SDK never opens links itself. Without the extension the notification is shown without buttons. Android does not show buttons yet.
+Action buttons (0.2.0, iOS): a campaign can carry up to three buttons. They need no extra code beyond the two calls you already have — the Notification Service Extension call above registers the buttons before the notification is shown (your own and other providers' notification categories are kept), and `OnePush.didOpen(response)` reports which button was tapped. Every button opens the app. To route the user, ask for the link of what was tapped: `OnePush.link(for: response)` returns the button's own link, or the notification's link when the button has none or the body was tapped; the SDK never opens links itself. Without the extension the notification is shown without buttons.
+
+Action buttons on Android (0.5.0, not yet measured on a device): Android's system tray shows a notification that arrives with a `notification` payload by itself and cannot add buttons to it. So for a notification with buttons the server sends a data-only message and the SDK draws the notification, buttons and image included. This is opt-in, because it only works when two things are true in your app:
+
+1. `OnePush.start(...)` is called in `Application.onCreate` (a message can wake the app process in the background, with no screen open).
+2. Every received message reaches the SDK: you use `OnePushMessagingService` from the Firebase adapter, or your own messaging service calls `OnePush.handle(message.data)` for every message, in the background too.
+
+Then declare it: `OnePushConfig(..., drawNotifications = true, smallIcon = R.drawable.ic_notification)`. The registration reports the capability and the server starts sending notifications with buttons to that device as data-only messages. A device that has not declared it keeps getting the notification the old way, without buttons. If you declare it without meeting the two conditions, a notification with buttons is not shown in the background at all. Taps need no new code: the body and every button open your launcher activity and the `OnePush.handleIntent(intent)` call you already have reports the tapped button and calls `onLink` with the button's link (`link.buttonId` tells which). `smallIcon` should be a single-colour drawable; without it the app's own icon is used. Notifications without buttons are not affected.
 
 Screens and links (0.3.0, iOS and Android): declare the screens a notification can open, and route every tap in one place. Declare them when you start the SDK:
 
@@ -147,7 +154,14 @@ One Push, [Ad Venture One](https://one.adventuredigital.com) üzerinden yönetil
 
 Kurulum örnekleri yukarıdaki İngilizce bölümdedir (kod aynı). Gereksinimler: iOS 15+, Android 8 (API 26)+.
 
-Aksiyon düğmeleri (0.2.0, iOS): bir kampanya en çok üç düğme taşıyabilir. Var olan iki çağrının dışında kod gerekmez: bildirim uzantısındaki `OnePushNotificationService.process` çağrısı düğmeleri bildirim gösterilmeden önce kaydeder (uygulamanın ve öteki sağlayıcının bildirim kategorilerine dokunmaz), `OnePush.didOpen(response)` hangi düğmeye dokunulduğunu bildirir. Her düğme uygulamayı açar. Yönlendirme için dokunulan yerin bağlantısı sorulur: `OnePush.link(for: response)` düğmenin kendi bağlantısını, düğmenin bağlantısı yoksa ya da bildirimin gövdesine dokunulduysa bildirimin bağlantısını döner; SDK bağlantıyı kendisi açmaz. Uzantı kurulu değilse bildirim düğmesiz gösterilir. Android'de düğme henüz gösterilmez.
+Aksiyon düğmeleri (0.2.0, iOS): bir kampanya en çok üç düğme taşıyabilir. Var olan iki çağrının dışında kod gerekmez: bildirim uzantısındaki `OnePushNotificationService.process` çağrısı düğmeleri bildirim gösterilmeden önce kaydeder (uygulamanın ve öteki sağlayıcının bildirim kategorilerine dokunmaz), `OnePush.didOpen(response)` hangi düğmeye dokunulduğunu bildirir. Her düğme uygulamayı açar. Yönlendirme için dokunulan yerin bağlantısı sorulur: `OnePush.link(for: response)` düğmenin kendi bağlantısını, düğmenin bağlantısı yoksa ya da bildirimin gövdesine dokunulduysa bildirimin bağlantısını döner; SDK bağlantıyı kendisi açmaz. Uzantı kurulu değilse bildirim düğmesiz gösterilir.
+
+Android'de aksiyon düğmeleri (0.5.0, cihazda henüz ölçülmedi): Android, `notification` yüküyle gelen bildirimi kendisi gösterir ve ona düğme ekleyemez. Bu yüzden düğmeli bildirimi sunucu yalnız veriyle gönderir ve bildirimi düğmeleri ve görseliyle SDK çizer. Bu isteğe bağlıdır, çünkü ancak uygulamanızda iki şey doğruysa çalışır:
+
+1. `OnePush.start(...)` `Application.onCreate` içinde çağrılır (mesaj, hiçbir ekran açık değilken uygulama sürecini arka planda uyandırabilir).
+2. Gelen her mesaj SDK'ya ulaşır: Firebase adaptöründeki `OnePushMessagingService` kullanılır ya da kendi mesaj servisiniz her mesajda, arka planda da, `OnePush.handle(message.data)` çağırır.
+
+Sonra bunu bildirin: `OnePushConfig(..., drawNotifications = true, smallIcon = R.drawable.ic_notification)`. Kayıt bu yeteneği sunucuya bildirir ve sunucu düğmeli bildirimi o cihaza yalnız veriyle göndermeye başlar. Bildirmeyen cihaz bildirimi eskisi gibi, düğmesiz alır. İki şart sağlanmadan bildirirseniz düğmeli bildirim arka planda hiç görünmez. Dokunuş için yeni kod gerekmez: gövde ve her düğme başlatıcı ekranınızı açar; zaten var olan `OnePush.handleIntent(intent)` çağrısı dokunulan düğmeyi bildirir ve `onLink` kancasını düğmenin bağlantısıyla çağırır (`link.buttonId` hangisi olduğunu söyler). `smallIcon` tek renkli bir çizim kaynağı olmalıdır; verilmezse uygulamanın kendi simgesi kullanılır. Düğmesiz bildirimler etkilenmez.
 
 Ekranlar ve bağlantılar (0.3.0, iOS ve Android): bildirimin açabileceği ekranlar SDK başlatılırken bildirilir, dokunuşlar tek yerde yönlendirilir (kod örnekleri yukarıdaki İngilizce bölümde):
 

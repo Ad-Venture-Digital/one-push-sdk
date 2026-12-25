@@ -1,0 +1,3 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Hazır bildirim sesleri ada göre (getIdentifier) bulunur: kaynak küçültme onları kullanılmıyor sanıp silmesin. -->
+<resources xmlns:tools="http://schemas.android.com/tools" tools:keep="@raw/onepush_hazir_*" />

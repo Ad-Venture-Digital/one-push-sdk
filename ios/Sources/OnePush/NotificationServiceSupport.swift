@@ -64,6 +64,44 @@ public enum OnePushNotificationService {
         }
     }
 
+    /// Bildirime eklenen dosyanın türü.
+    enum Media: Equatable { case image, audio }
+
+    /// iOS ses eki sınırı (bayt). Daha büyük dosya eklenmez; bildirim eksiz gösterilir.
+    static let audioMaxBytes = 5 * 1024 * 1024
+
+    /// Eklenecek dosya: ses eki varsa o, yoksa görsel. iOS bildirimde tek ek gösterir; sunucu aynı dilde
+    /// ikisini birlikte göndermez, yine de ikisi gelirse ses eki seçilir (ek asıl içeriktir).
+    static func media(for p: OnePushPayload) -> (url: URL, kind: Media)? {
+        if let a = p.audioURL { return (a, .audio) }
+        if let i = p.imageURL { return (i, .image) }
+        return nil
+    }
+
+    /// Ses dosyasının uzantısı: adreste varsa o; yoksa içerik türünden. Tanınmayan dosya eklenmez.
+    static func audioExtension(url: URL, mimeType: String?) -> String? {
+        let ext = url.pathExtension.lowercased()
+        if ["mp3", "m4a", "wav", "aiff", "aif"].contains(ext) { return ext }
+        switch (mimeType ?? "").lowercased() {
+        case "audio/mpeg", "audio/mp3": return "mp3"
+        case "audio/mp4", "audio/m4a", "audio/x-m4a", "audio/aac": return "m4a"
+        case "audio/wav", "audio/x-wav", "audio/wave": return "wav"
+        case "audio/aiff", "audio/x-aiff": return "aiff"
+        default: return nil
+        }
+    }
+
+    static func fileExtension(kind: Media, url: URL, mimeType: String?) -> String? {
+        kind == .audio ? audioExtension(url: url, mimeType: mimeType) : attachmentExtension(url: url, mimeType: mimeType)
+    }
+
+    /// Dosya eklenebilir boyutta mı. Sınır yalnız ses ekinde uygulanır; boyut okunamadıysa dosya denenir
+    /// (sistem kabul etmezse ek oluşmaz, bildirim eksiz gösterilir).
+    static func withinLimit(kind: Media, bytes: Int?) -> Bool {
+        guard kind == .audio, let b = bytes else { return true }
+        return b <= audioMaxBytes
+    }
+
     /// Testler taşıma, indirici, kategori deposu ve süreyi enjekte eder.
     @discardableResult
     static func process(_ request: UNNotificationRequest, appKey: String, bundleId: String?,
@@ -91,15 +129,17 @@ public enum OnePushNotificationService {
         let group = DispatchGroup()
         group.enter()
         transport.send(path: "event", method: "POST", body: event, headers: headers) { _ in group.leave() }
-        if let url = p.imageURL {
+        if let m = media(for: p) {
             group.enter()
-            download(url) { tmp, mime in
+            download(m.url) { tmp, mime in
                 defer { group.leave() }
-                guard let tmp = tmp, let ext = attachmentExtension(url: url, mimeType: mime) else { return }
+                guard let tmp = tmp, let ext = fileExtension(kind: m.kind, url: m.url, mimeType: mime) else { return }
+                let size = ((try? FileManager.default.attributesOfItem(atPath: tmp.path))?[.size] as? NSNumber)?.intValue
+                guard withinLimit(kind: m.kind, bytes: size) else { try? FileManager.default.removeItem(at: tmp); return }
                 let dest = FileManager.default.temporaryDirectory
                     .appendingPathComponent("onepush-\(UUID().uuidString).\(ext)")
                 try? FileManager.default.moveItem(at: tmp, to: dest)
-                if let att = try? UNNotificationAttachment(identifier: "one_image", url: dest) {
+                if let att = try? UNNotificationAttachment(identifier: m.kind == .audio ? "one_audio" : "one_image", url: dest) {
                     lock.lock(); let late = delivered; lock.unlock()
                     if !late { content.attachments = [att] }
                 }

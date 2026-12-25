@@ -28,7 +28,7 @@ public enum OnePush {
         // `start` uygulama zaten öndeyken çağrıldıysa (Flutter / React Native: başlatma arayüz açıldıktan
         // sonra gelir) "öne geldi" bildirimi çoktan geçmiştir; bu açılış sayılmadan kalmasın.
         #if canImport(UIKit) && !os(watchOS)
-        DispatchQueue.main.async { if appIsActive() { client?.appOpened() } }
+        DispatchQueue.main.async { if appIsActive() { client?.appOpened(); client?.syncSounds() } }
         #endif
         return c
     }
@@ -57,6 +57,7 @@ public enum OnePush {
             forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
             refreshPermissionStatus()
             client?.appOpened()
+            client?.syncSounds()
             client?.flush()
         }
         lock.withLock { foregroundObserver = token }
@@ -79,6 +80,8 @@ public enum OnePush {
     /// Açılış olayını elle bildirir. SDK bunu uygulama öne gelince kendisi yapar; yalnız kendi yaşam
     /// döngüsünü yöneten uygulamalar içindir. Aralık kuralı burada da geçerlidir.
     public static func appOpened() { client?.appOpened() }
+    /// Bildirim seslerini şimdi eşitler (0.6.0). SDK bunu uygulama öne geldiğinde kendisi yapar; elle çağırmak gerekmez.
+    public static func syncSounds(force: Bool = true) { client?.syncSounds(force: force) }
 
     /// Payload bizim mi? Misafir modunda uygulamanın yönlendirme kararı.
     public static func isOnePushMessage(_ userInfo: [AnyHashable: Any]) -> Bool { OnePushPayload.isOnePush(userInfo) }

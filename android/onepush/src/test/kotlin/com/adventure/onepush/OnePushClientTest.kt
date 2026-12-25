@@ -646,6 +646,10 @@ class OnePushClientTest {
         assertNull(ses("Ding")); assertNull(ses("ding.mp3")); assertNull(ses("../ding")); assertNull(ses("2ding"))
         assertNull(ses("a".repeat(61))); assertEquals("a".repeat(60), ses("a".repeat(60)))
         assertNull(OnePushPayload.from(mapOf("one_push_id" to "p1"))!!.sound)
+        // SDK'nın içindeki hazır sesler (res/raw/onepush_hazir_*): sunucu bu adları gönderir
+        for (ad in listOf("onepush_hazir_ding", "onepush_hazir_cift", "onepush_hazir_melodi", "onepush_hazir_pop", "onepush_hazir_zil")) {
+            assertEquals(ad, ses(ad)); assertEquals("one_push_ses_$ad", OnePushSound.channelId(ad, true))
+        }
     }
 
     @Test fun ses_kanali_SECIME_gore_kaynak_BULUNAMAZSA_varsayilan_kanal() {

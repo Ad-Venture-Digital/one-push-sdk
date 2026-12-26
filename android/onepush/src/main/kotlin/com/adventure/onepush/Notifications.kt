@@ -9,6 +9,8 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.drawable.Icon
+import android.media.AudioAttributes
+import android.net.Uri
 import android.os.Looper
 import java.net.HttpURLConnection
 import java.net.URL
@@ -24,7 +26,7 @@ import java.net.URL
  * dolaylı ekran açmak engellidir.
  */
 object OnePushNotifications {
-    const val CHANNEL_ID = "one_push"
+    const val CHANNEL_ID = OnePushSound.DEFAULT_CHANNEL
     private const val IMAGE_TIMEOUT_MS = 5000
 
     /** Simge verilmediyse uygulamanın kendi simgesi; o da yoksa sistemin bilgi simgesi (0 geçersizdir, bildirim hiç çıkmaz). */
@@ -48,13 +50,31 @@ object OnePushNotifications {
         draw(context, payload, smallIcon, channelName)
     }
 
+    /**
+     * Ses seçiminin kanalı (0.6.0); yoksa oluşturulur. Varsayılan seçim eski kanalı kullanır. Sessiz kanalın sesi
+     * ve titreşimi yoktur. Özel ses uygulamanın `res/raw` kaynağından çalar; kaynak yoksa varsayılan kanala düşülür.
+     */
+    private fun channel(context: Context, nm: NotificationManager, sound: String?, channelName: String): String {
+        val resId = if (sound != null && sound != OnePushSound.SILENT) context.resources.getIdentifier(sound, "raw", context.packageName) else 0
+        val id = OnePushSound.channelId(sound, resId != 0)
+        if (nm.getNotificationChannel(id) != null) return id
+        val ch = NotificationChannel(id, if (id == CHANNEL_ID) channelName else "$channelName ($sound)", NotificationManager.IMPORTANCE_DEFAULT)
+        if (id == OnePushSound.SILENT_CHANNEL) {
+            ch.setSound(null, null); ch.enableVibration(false)
+        } else if (id != CHANNEL_ID) {
+            val attrs = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
+            ch.setSound(Uri.parse("android.resource://${context.packageName}/$resId"), attrs)
+        }
+        nm.createNotificationChannel(ch)
+        return id
+    }
+
     private fun draw(context: Context, payload: OnePushPayload, smallIcon: Int, channelName: String) {
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
-        if (nm.getNotificationChannel(CHANNEL_ID) == null) {
-            nm.createNotificationChannel(NotificationChannel(CHANNEL_ID, channelName, NotificationManager.IMPORTANCE_DEFAULT))
-        }
+        val channel = channel(context, nm, payload.sound, channelName)
         val launch = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return
-        val builder = Notification.Builder(context, CHANNEL_ID)
+        val builder = Notification.Builder(context, channel)
             .setSmallIcon(smallIcon)
             .setContentTitle(payload.title ?: "")
             .setContentText(payload.body ?: "")

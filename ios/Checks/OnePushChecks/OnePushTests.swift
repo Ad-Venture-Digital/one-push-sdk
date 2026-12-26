@@ -10,6 +10,8 @@ final class FakeTransport: OnePushTransport {
     struct Call { let path: String; let method: String; let body: [String: Any]; let headers: [String: String] }
     var calls: [Call] = []
     var failNext = 0
+    /// Yola özel cevap (ör. `sounds`): verilmişse `["ok": true]` yerine bu döner.
+    var replies: [String: [String: Any]] = [:]
     /// `hold` açıkken cevap verilmez, bekletilir: isteğin UÇUŞTA olduğu an sınanır
     /// (gerçek ağda cevap hemen gelmez; anında cevap veren sahte yarışı gizler).
     var hold = false
@@ -20,7 +22,7 @@ final class FakeTransport: OnePushTransport {
         calls.append(Call(path: path, method: method, body: body, headers: headers))
         if hold { held.append { completion(.success(["ok": true])) }; return }
         if failNext > 0 { failNext -= 1; completion(.failure(.http(503))); return }
-        completion(.success(["ok": true]))
+        completion(.success(replies[path] ?? ["ok": true]))
     }
     func paths() -> [String] { calls.map { "\($0.method) \($0.path)" } }
 }
@@ -421,6 +423,223 @@ final class OnePushTests: XCTestCase {
         #endif
     }
 
+    // MARK: görsel ve ses eki (0.6.0)
+    func test_gorsel_BIZIM_alandan_yoksa_FCM_alanindan_okunur() {
+        let fcm: [AnyHashable: Any] = ["one_push_id": "p1", "fcm_options": ["image": "https://cdn.x/fcm.png"]]
+        XCTAssertEqual(OnePushPayload(userInfo: fcm)?.imageURL?.absoluteString, "https://cdn.x/fcm.png")   // sunucu iOS'a yalnız bunu gönderiyordu
+        let ikisi: [AnyHashable: Any] = ["one_push_id": "p1", "one_image": "https://cdn.x/bizim.png", "fcm_options": ["image": "https://cdn.x/fcm.png"]]
+        XCTAssertEqual(OnePushPayload(userInfo: ikisi)?.imageURL?.absoluteString, "https://cdn.x/bizim.png")
+        XCTAssertTrue(OnePushPayload(userInfo: ["one_push_id": "p1"])?.imageURL == nil)
+        XCTAssertTrue(OnePushPayload(userInfo: ["one_push_id": "p1", "fcm_options": "bozuk"])?.imageURL == nil)
+        XCTAssertTrue(OnePushPayload(userInfo: ["one_push_id": "p1", "fcm_options": ["baska": "x"]])?.imageURL == nil)
+    }
+
+    func test_ses_eki_adresi_okunur_ve_EK_SECIMINDE_gorselden_ONCE_gelir() {
+        #if canImport(UserNotifications)
+        let sesli = OnePushPayload(userInfo: ["one_push_id": "p1", "one_audio": "https://cdn.x/s.mp3", "one_image": "https://cdn.x/g.png"])!
+        XCTAssertEqual(sesli.audioURL?.absoluteString, "https://cdn.x/s.mp3")
+        let m = OnePushNotificationService.media(for: sesli)
+        XCTAssertEqual(m?.url.absoluteString, "https://cdn.x/s.mp3"); XCTAssertTrue(m?.kind == .audio)
+        let gorselli = OnePushPayload(userInfo: ["one_push_id": "p1", "one_image": "https://cdn.x/g.png"])!
+        XCTAssertTrue(gorselli.audioURL == nil)
+        XCTAssertTrue(OnePushNotificationService.media(for: gorselli)?.kind == .image)
+        XCTAssertTrue(OnePushNotificationService.media(for: OnePushPayload(userInfo: ["one_push_id": "p1"])!) == nil)
+        #endif
+    }
+
+    func test_ses_uzantisi_adresten_yoksa_icerik_turunden_ve_BOYUT_siniri() {
+        #if canImport(UserNotifications)
+        let f = OnePushNotificationService.audioExtension
+        XCTAssertEqual(f(URL(string: "https://cdn.x/a/b.MP3")!, nil), "mp3")
+        XCTAssertEqual(f(URL(string: "https://cdn.x/sarki?id=5")!, "audio/mpeg"), "mp3")
+        XCTAssertEqual(f(URL(string: "https://cdn.x/sarki")!, "audio/x-m4a"), "m4a")
+        XCTAssertEqual(f(URL(string: "https://cdn.x/sarki.ogg")!, "audio/wav"), "wav")       // tanınmayan uzantı: türe bakılır
+        XCTAssertEqual(f(URL(string: "https://cdn.x/sarki")!, "audio/x-aiff"), "aiff")
+        XCTAssertTrue(f(URL(string: "https://cdn.x/sarki.ogg")!, "audio/ogg") == nil)        // iOS'un çalmadığı tür: ek kurulmaz
+        XCTAssertTrue(f(URL(string: "https://cdn.x/sarki")!, "image/png") == nil)
+        XCTAssertTrue(f(URL(string: "https://cdn.x/sarki")!, nil) == nil)
+        let uz = OnePushNotificationService.fileExtension
+        XCTAssertEqual(uz(.audio, URL(string: "https://cdn.x/a.png")!, "audio/mpeg"), "mp3")  // ses ekinde görsel uzantısı sayılmaz
+        XCTAssertEqual(uz(.image, URL(string: "https://cdn.x/a.png")!, nil), "png")
+        XCTAssertTrue(uz(.image, URL(string: "https://cdn.x/a.mp3")!, nil) == nil)
+        let sinir = OnePushNotificationService.audioMaxBytes
+        XCTAssertEqual(sinir, 5 * 1024 * 1024)
+        XCTAssertTrue(OnePushNotificationService.withinLimit(kind: .audio, bytes: sinir))
+        XCTAssertFalse(OnePushNotificationService.withinLimit(kind: .audio, bytes: sinir + 1))
+        XCTAssertTrue(OnePushNotificationService.withinLimit(kind: .audio, bytes: nil))       // boyut okunamadı: denenir
+        XCTAssertTrue(OnePushNotificationService.withinLimit(kind: .image, bytes: sinir + 1)) // sınır yalnız ses ekinde
+        #endif
+    }
+
+    #if canImport(UserNotifications)
+    /// Geçerli, kısa bir WAV dosyası (8 kHz, tek kanal, 8 bit, sessiz).
+    private func wavDosyasi(ornek: Int) -> URL {
+        var d = Data()
+        func u32(_ v: UInt32) { var x = v.littleEndian; d.append(Data(bytes: &x, count: 4)) }
+        func u16(_ v: UInt16) { var x = v.littleEndian; d.append(Data(bytes: &x, count: 2)) }
+        d.append("RIFF".data(using: .ascii)!); u32(UInt32(36 + ornek)); d.append("WAVEfmt ".data(using: .ascii)!)
+        u32(16); u16(1); u16(1); u32(8000); u32(8000); u16(1); u16(8)
+        d.append("data".data(using: .ascii)!); u32(UInt32(ornek)); d.append(Data(repeating: 128, count: ornek))
+        let yol = FileManager.default.temporaryDirectory.appendingPathComponent("onepush-test-\(UUID().uuidString).tmp")
+        try! d.write(to: yol)
+        return yol
+    }
+    #endif
+
+    func test_uzanti_ses_ekini_INDIRIR_ve_bildirime_EKLER_buyuk_dosyayi_EKLEMEZ() {
+        #if canImport(UserNotifications)
+        var istenen: [URL] = []
+        var gelen: UNNotificationContent?
+        let kucuk = wavDosyasi(ornek: 800)
+        _ = OnePushNotificationService.process(istek(["one_push_id": "p1", "one_audio": "https://cdn.x/sarki.wav"]), appKey: "app_abc", bundleId: "com.x",
+            transport: transport, download: { url, done in istenen.append(url); done(kucuk, "audio/wav") }, categories: kategoriler, timeout: 30) { c in gelen = c }
+        bekle(0.3)
+        XCTAssertEqual(istenen.map { $0.absoluteString }, ["https://cdn.x/sarki.wav"])
+        XCTAssertEqual(gelen?.attachments.map { $0.identifier } ?? [], ["one_audio"])
+        XCTAssertEqual(gelen?.attachments.first?.url.pathExtension, "wav")
+        // Sınırı aşan dosya: ek kurulmaz, geçici dosya silinir, bildirim yine teslim edilir.
+        let buyuk = wavDosyasi(ornek: OnePushNotificationService.audioMaxBytes)
+        var ikinci: UNNotificationContent?
+        let gecici = { (try? FileManager.default.contentsOfDirectory(atPath: FileManager.default.temporaryDirectory.path))?
+            .filter { $0.hasPrefix("onepush-") && $0.hasSuffix(".wav") }.count ?? -1 }
+        let once = gecici()
+        _ = OnePushNotificationService.process(istek(["one_push_id": "p2", "one_audio": "https://cdn.x/uzun.wav"]), appKey: "app_abc", bundleId: "com.x",
+            transport: transport, download: { _, done in done(buyuk, "audio/wav") }, categories: kategoriler, timeout: 30) { c in ikinci = c }
+        bekle(0.3)
+        XCTAssertTrue(ikinci != nil); XCTAssertEqual(ikinci?.attachments.count, 0)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: buyuk.path))
+        XCTAssertEqual(gecici(), once)                         // büyük dosya uzantının geçici dizininde de kalmaz
+        // Tanınmayan tür: ek kurulmaz.
+        var ucuncu: UNNotificationContent?
+        _ = OnePushNotificationService.process(istek(["one_push_id": "p3", "one_audio": "https://cdn.x/sarki"]), appKey: "app_abc", bundleId: "com.x",
+            transport: transport, download: { _, done in done(self.wavDosyasi(ornek: 80), "text/html") }, categories: kategoriler, timeout: 30) { c in ucuncu = c }
+        bekle(0.3)
+        XCTAssertEqual(ucuncu?.attachments.count, 0)
+        #endif
+    }
+
+    // MARK: bildirim sesleri (0.6.0)
+    func test_ses_adi_YALNIZ_bizim_onekimizle_ve_dizinsiz_kabul_edilir() {
+        for ad in ["onepush_hazir_ding.wav", "onepush_ab12.caf", "onepush_a.aiff", "onepush_a_b_9.aif"] { XCTAssertTrue(OnePushSounds.valid(name: ad)) }
+        for ad in ["ding.wav", "uygulamanin_sesi.wav", "xonepush_ab.wav", "onepush_.wav", "onepush_a.mp3", "onepush_A.wav", "onepush_a.b.wav", "onepush_../x.wav", "onepush_a/b.wav",
+                   "onepush_a", "", "onepush_" + String(repeating: "a", count: 80) + ".wav"] { XCTAssertFalse(OnePushSounds.valid(name: ad)) }
+    }
+
+    func test_ses_listesi_BOZUK_satiri_atlar_alan_yoksa_OKUNAMADI_der() {
+        let govde: [String: Any] = ["sounds": [
+            ["name": "onepush_hazir_ding.wav", "path": "/static/one_push_sesler/hazir_ding.wav"],
+            ["name": "onepush_hazir_ding.wav", "path": "/baska.wav"],                       // aynı ad ikinci kez alınmaz
+            ["name": "kotu.wav", "path": "/a.wav"], ["name": "onepush_a.wav", "path": "https://baska.com/a.wav"],
+            ["name": "onepush_b.wav", "path": "//baska.com/b.wav"], ["name": "onepush_c.wav"], "bozuk",
+            ["name": "onepush_d.wav", "path": "/push/v1/medya/app_1/d.wav"]]]
+        XCTAssertEqual(OnePushSounds.parse(govde)?.map { $0.name } ?? [], ["onepush_hazir_ding.wav", "onepush_d.wav"])
+        XCTAssertEqual(OnePushSounds.parse(govde)?.first?.path, "/static/one_push_sesler/hazir_ding.wav")
+        XCTAssertTrue(OnePushSounds.parse(["ok": true]) == nil)                                 // alan yok: okunamadı
+        XCTAssertTrue(OnePushSounds.parse(["sounds": "x"]) == nil)
+        XCTAssertEqual(OnePushSounds.parse(["sounds": [Any]()])?.count, 0)                      // boş liste: ses yok
+        let cok = (0..<30).map { ["name": "onepush_s\($0).wav", "path": "/s\($0).wav"] }
+        XCTAssertEqual(OnePushSounds.parse(["sounds": cok])?.count, OnePushSounds.maxFiles)
+    }
+
+    func test_ses_plani_EKSIGI_indirir_YALNIZ_bizim_dosyamizi_siler_ve_adres_AYNI_sunucudadir() {
+        let liste = [OnePushSoundFile(name: "onepush_a.wav", path: "/a.wav"), OnePushSoundFile(name: "onepush_b.wav", path: "/b.wav")]
+        let p = OnePushSounds.plan(listed: liste, existing: ["onepush_a.wav", "onepush_eski.wav", "uygulamanin_sesi.caf", "ding.wav"])
+        XCTAssertEqual(p.download.map { $0.name }, ["onepush_b.wav"])
+        XCTAssertEqual(p.delete, ["onepush_eski.wav"])                                           // uygulamanın kendi dosyasına dokunulmaz
+        let uc = URL(string: "https://one.adventuredigital.com/push/v1")!
+        XCTAssertEqual(OnePushSounds.url(for: "/static/one_push_sesler/hazir_ding.wav", endpoint: uc)?.absoluteString,
+                       "https://one.adventuredigital.com/static/one_push_sesler/hazir_ding.wav")
+        XCTAssertEqual(OnePushSounds.url(for: "/push/v1/medya/app_1/a.wav", endpoint: URL(string: "http://localhost:5051/push/v1?x=1")!)?.absoluteString,
+                       "http://localhost:5051/push/v1/medya/app_1/a.wav")
+        XCTAssertTrue(OnePushSounds.url(for: "https://baska.com/a.wav", endpoint: uc) == nil)
+        XCTAssertTrue(OnePushSounds.url(for: "//baska.com/a.wav", endpoint: uc) == nil)
+    }
+
+    private func sesOrtami(_ c: OnePushClient, bozuk: Set<String> = [], buyuk: Set<String> = []) -> (URL, () -> [String], () -> [String]) {
+        let dizin = dir.appendingPathComponent("Sounds")
+        c.soundDirectory = dizin
+        var istenen: [String] = []
+        c.soundDownload = { url, done in
+            istenen.append(url.absoluteString)
+            if bozuk.contains(url.lastPathComponent) { done(nil); return }
+            let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("onepush-ses-\(UUID().uuidString).tmp")
+            try! Data(repeating: 7, count: buyuk.contains(url.lastPathComponent) ? OnePushSounds.maxBytes + 1 : 64).write(to: tmp)
+            done(tmp)
+        }
+        let dosyalar = { ((try? FileManager.default.contentsOfDirectory(atPath: dizin.path)) ?? []).sorted() }
+        return (dizin, dosyalar, { istenen })
+    }
+    private let sesCevabi: [String: Any] = ["ok": true, "sounds": [
+        ["name": "onepush_hazir_ding.wav", "path": "/static/one_push_sesler/hazir_ding.wav"],
+        ["name": "onepush_abc.wav", "path": "/push/v1/medya/app_1/abc.wav"]]]
+
+    func test_ses_esitlemesi_EKSIGI_indirir_listeden_cikani_SILER_ve_ARALIK_dolmadan_sormaz() {
+        let c = makeClient(); c.setPushToken("t")
+        let (dizin, dosyalar, istenen) = sesOrtami(c)
+        try! FileManager.default.createDirectory(at: dizin, withIntermediateDirectories: true)
+        try! Data([1]).write(to: dizin.appendingPathComponent("onepush_eski.wav"))
+        try! Data([1]).write(to: dizin.appendingPathComponent("uygulamanin.caf"))
+        transport.replies["sounds"] = sesCevabi
+        var sonuc: ([String], [String])?
+        c.syncSounds { a, b in sonuc = (a, b) }
+        bekle(0.2)
+        XCTAssertEqual(sonuc?.0 ?? [], ["onepush_abc.wav", "onepush_hazir_ding.wav"]); XCTAssertEqual(sonuc?.1 ?? [], ["onepush_eski.wav"])
+        XCTAssertEqual(dosyalar(), ["onepush_abc.wav", "onepush_hazir_ding.wav", "uygulamanin.caf"])
+        XCTAssertEqual(istenen().sorted(), ["https://one.adventuredigital.com/push/v1/medya/app_1/abc.wav",
+                                           "https://one.adventuredigital.com/static/one_push_sesler/hazir_ding.wav"])
+        let cagri = transport.calls.last { $0.path == "sounds" }
+        XCTAssertEqual(cagri?.method, "GET"); XCTAssertEqual(cagri?.headers["X-One-App-Key"], "app_abc")
+        let once = transport.calls.filter { $0.path == "sounds" }.count
+        c.syncSounds(); bekle(0.05)
+        XCTAssertEqual(transport.calls.filter { $0.path == "sounds" }.count, once)              // aralık dolmadı: sorulmaz
+        clock = clock.addingTimeInterval(OnePushSounds.syncInterval + 1)
+        c.syncSounds(); bekle(0.1)
+        XCTAssertEqual(transport.calls.filter { $0.path == "sounds" }.count, once + 1)
+        XCTAssertEqual(istenen().count, 2)                                                       // dosyalar yerinde: yeniden indirilmez
+        c.syncSounds(force: true); bekle(0.05)
+        XCTAssertEqual(transport.calls.filter { $0.path == "sounds" }.count, once + 2)
+        let yeniden = makeClient()                                                               // damga diske yazılır
+        yeniden.soundDirectory = dizin; yeniden.syncSounds(); bekle(0.05)
+        XCTAssertEqual(transport.calls.filter { $0.path == "sounds" }.count, once + 2)
+    }
+
+    func test_ses_listesi_ALINAMAZSA_dosyalara_DOKUNULMAZ_ve_sonraki_acilista_YENIDEN_denenir() {
+        let c = makeClient(); c.setPushToken("t")
+        let (dizin, dosyalar, _) = sesOrtami(c)
+        try! FileManager.default.createDirectory(at: dizin, withIntermediateDirectories: true)
+        try! Data([1]).write(to: dizin.appendingPathComponent("onepush_eski.wav"))
+        transport.failNext = 1
+        c.syncSounds(); bekle(0.1)
+        XCTAssertEqual(dosyalar(), ["onepush_eski.wav"])                                         // sunucu hata verdi: silme yok
+        c.syncSounds(); bekle(0.1)                                                               // alan taşımayan cevap: okunamadı
+        XCTAssertEqual(dosyalar(), ["onepush_eski.wav"])
+        XCTAssertEqual(transport.calls.filter { $0.path == "sounds" }.count, 2)                  // damga vurulmadı: yeniden soruldu
+        transport.replies["sounds"] = ["sounds": [Any]()]
+        c.syncSounds(); bekle(0.1)
+        XCTAssertEqual(dosyalar(), [])                                                           // boş liste: bizim dosyamız silinir
+    }
+
+    func test_ses_indirilemezse_ya_da_BUYUKSE_yazilmaz_ve_DAMGA_vurulmaz() {
+        let c = makeClient(); c.setPushToken("t")
+        let (_, dosyalar, _) = sesOrtami(c, bozuk: ["hazir_ding.wav"], buyuk: ["abc.wav"])
+        transport.replies["sounds"] = sesCevabi
+        var sonuc: ([String], [String])?
+        c.syncSounds { a, b in sonuc = (a, b) }
+        bekle(0.2)
+        XCTAssertEqual(sonuc?.0 ?? ["x"], []); XCTAssertEqual(dosyalar(), [])
+        c.syncSounds(); bekle(0.1)
+        XCTAssertEqual(transport.calls.filter { $0.path == "sounds" }.count, 2)                  // eksik kaldı: aralığı beklemeden yeniden sorulur
+    }
+
+    func test_ses_esitlemesi_ONAY_kapaliyken_SORMAZ() {
+        let c = makeClient(consent: false)
+        _ = sesOrtami(c)
+        var cagrildi = false
+        c.syncSounds(force: true) { _, _ in cagrildi = true }
+        bekle(0.05)
+        XCTAssertTrue(cagrildi); XCTAssertEqual(transport.calls.filter { $0.path == "sounds" }.count, 0)
+    }
+
     // MARK: aksiyon düğmeleri (0.2.0)
     static let dugmeler = #"[{"id":"d1","baslik":"Dinle","hedef":"app://cal?a=1"},{"id":"d2","baslik":"Sonra"}]"#
 
@@ -580,7 +799,7 @@ final class OnePushTests: XCTestCase {
         var c = makeClient()
         c.setPushToken("t1")
         XCTAssertTrue(transport.calls.last?.body["screens"] == nil)          // bildirmeyen uygulama paneldeki listeyi değiştirmez
-        XCTAssertEqual(transport.calls.last?.body["sdk_version"] as? String, "0.5.0")
+        XCTAssertEqual(transport.calls.last?.body["sdk_version"] as? String, "0.6.0")
         c = makeClient(screens: OnePushTests.ekranlar)                       // uygulama güncellendi: ekran bildiriyor
         c.flush()
         XCTAssertEqual(transport.paths(), ["POST register", "POST register"])
@@ -832,6 +1051,17 @@ final class OnePushTests: XCTestCase {
         ("test_uzanti_sunucu_CEVAP_VERMESE_de_sure_dolunca_icerigi_teslim_eder", OnePushTests.test_uzanti_sunucu_CEVAP_VERMESE_de_sure_dolunca_icerigi_teslim_eder),
         ("test_uzanti_is_bitince_SUREYI_BEKLEMEDEN_teslim_eder", OnePushTests.test_uzanti_is_bitince_SUREYI_BEKLEMEDEN_teslim_eder),
         ("test_uzanti_gorsel_uzantisi_adresten_yoksa_icerik_turunden", OnePushTests.test_uzanti_gorsel_uzantisi_adresten_yoksa_icerik_turunden),
+        ("test_gorsel_BIZIM_alandan_yoksa_FCM_alanindan_okunur", OnePushTests.test_gorsel_BIZIM_alandan_yoksa_FCM_alanindan_okunur),
+        ("test_ses_eki_adresi_okunur_ve_EK_SECIMINDE_gorselden_ONCE_gelir", OnePushTests.test_ses_eki_adresi_okunur_ve_EK_SECIMINDE_gorselden_ONCE_gelir),
+        ("test_ses_uzantisi_adresten_yoksa_icerik_turunden_ve_BOYUT_siniri", OnePushTests.test_ses_uzantisi_adresten_yoksa_icerik_turunden_ve_BOYUT_siniri),
+        ("test_uzanti_ses_ekini_INDIRIR_ve_bildirime_EKLER_buyuk_dosyayi_EKLEMEZ", OnePushTests.test_uzanti_ses_ekini_INDIRIR_ve_bildirime_EKLER_buyuk_dosyayi_EKLEMEZ),
+        ("test_ses_adi_YALNIZ_bizim_onekimizle_ve_dizinsiz_kabul_edilir", OnePushTests.test_ses_adi_YALNIZ_bizim_onekimizle_ve_dizinsiz_kabul_edilir),
+        ("test_ses_listesi_BOZUK_satiri_atlar_alan_yoksa_OKUNAMADI_der", OnePushTests.test_ses_listesi_BOZUK_satiri_atlar_alan_yoksa_OKUNAMADI_der),
+        ("test_ses_plani_EKSIGI_indirir_YALNIZ_bizim_dosyamizi_siler_ve_adres_AYNI_sunucudadir", OnePushTests.test_ses_plani_EKSIGI_indirir_YALNIZ_bizim_dosyamizi_siler_ve_adres_AYNI_sunucudadir),
+        ("test_ses_esitlemesi_EKSIGI_indirir_listeden_cikani_SILER_ve_ARALIK_dolmadan_sormaz", OnePushTests.test_ses_esitlemesi_EKSIGI_indirir_listeden_cikani_SILER_ve_ARALIK_dolmadan_sormaz),
+        ("test_ses_listesi_ALINAMAZSA_dosyalara_DOKUNULMAZ_ve_sonraki_acilista_YENIDEN_denenir", OnePushTests.test_ses_listesi_ALINAMAZSA_dosyalara_DOKUNULMAZ_ve_sonraki_acilista_YENIDEN_denenir),
+        ("test_ses_indirilemezse_ya_da_BUYUKSE_yazilmaz_ve_DAMGA_vurulmaz", OnePushTests.test_ses_indirilemezse_ya_da_BUYUKSE_yazilmaz_ve_DAMGA_vurulmaz),
+        ("test_ses_esitlemesi_ONAY_kapaliyken_SORMAZ", OnePushTests.test_ses_esitlemesi_ONAY_kapaliyken_SORMAZ),
         ("test_payload_dugmeleri_okur_bozuk_alan_DUGMESIZ_kampanya_kimligi_iki_addan", OnePushTests.test_payload_dugmeleri_okur_bozuk_alan_DUGMESIZ_kampanya_kimligi_iki_addan),
         ("test_dugmenin_baglantisi_yoksa_BILDIRIMIN_baglantisi_gecerli", OnePushTests.test_dugmenin_baglantisi_yoksa_BILDIRIMIN_baglantisi_gecerli),
         ("test_aksiyon_kimligi_yalniz_BIZIM_dugmemizde_ve_imza_her_surecte_ayni", OnePushTests.test_aksiyon_kimligi_yalniz_BIZIM_dugmemizde_ve_imza_her_surecte_ayni),

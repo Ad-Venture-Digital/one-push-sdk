@@ -1,6 +1,6 @@
 package com.adventure.onepush
 
-const val ONE_PUSH_SDK_VERSION = "0.5.0"
+const val ONE_PUSH_SDK_VERSION = "0.6.0"
 
 /** SDK'nın kendiliğinden gönderdiği "uygulama açıldı" olayının adı. Panelde hareketsizlik tetiği
  *  ("N gündür açmayan kullanıcı") bu olayı izler; adı sunucudaki önerilen adla aynıdır. */

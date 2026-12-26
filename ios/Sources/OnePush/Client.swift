@@ -24,6 +24,8 @@ public final class OnePushClient {
         var lastSentDigest: String?
         /// Son gönderilen (kuyruğa giren) `one_app_open` olayının anı; aralık dolmadan yenisi gönderilmez.
         var lastAppOpenAt: Date?
+        /// Ses listesinin sunucudan en son BAŞARIYLA alındığı an; `OnePushSounds.syncInterval` dolmadan yeniden sorulmaz.
+        var lastSoundSyncAt: Date?
         /// Uygulama açıldı ama token henüz yoktu: olay token gelince gönderilir (tokensiz olay sunucuda hiçbir
         /// cihaza bağlanamaz). Diskte tutulur: token o oturumda gelmeden uygulama kapanırsa açılış kaybolmaz,
         /// token sonraki bir oturumda (arka planda da olsa) gelince gider. Eski durum dosyasında yoktur (nil = yok).
@@ -49,6 +51,9 @@ public final class OnePushClient {
     /// GA4 köprüsü: açılışta `one_push_open{push_id, push_turu, kampanya_id}` yazılır.
     /// Firebase adaptörü bunu `Analytics.logEvent` ile bağlar; çekirdek Firebase bilmez.
     public var analyticsLogger: ((String, [String: String]) -> Void)?
+    /// Bildirim seslerinin yazıldığı dizin ve indirici; testler ikisini de değiştirir.
+    var soundDirectory: URL = OnePushSounds.directory()
+    var soundDownload: OnePushSounds.Downloader = OnePushSounds.defaultDownload
 
     /// Bağlantı kancası: kullanıcı bağlantısı olan bir bildirime (ya da düğmesine) dokununca çağrılır.
     /// SDK bağlantıyı AÇMAZ; uygulama burada kendi ekranına gider ve bağlantıyı atıf SDK'sına verir.
@@ -203,6 +208,29 @@ public final class OnePushClient {
         queue.append(PushEvent(kind: .track, pushId: nil, eventName: onePushAppOpenEvent, params: nil, ts: t,
                                environment: environment))
         flush()
+    }
+
+    /// Bildirim seslerini cihaza indirir (0.6.0): sunucudan liste alınır, eksik dosyalar `Library/Sounds` altına
+    /// yazılır, listeden çıkan dosyalarımız silinir. En çok `OnePushSounds.syncInterval`de bir sorulur; onay
+    /// kapalıyken sorulmaz (kayıtsız cihaza bildirim gitmez). Liste alınamazsa hiçbir dosyaya dokunulmaz ve bir
+    /// sonraki açılışta yeniden denenir. `OnePush` bunu uygulama öne geldiğinde kendisi çağırır.
+    public func syncSounds(force: Bool = false, completion: ((_ downloaded: [String], _ deleted: [String]) -> Void)? = nil) {
+        let t = now()
+        let due: Bool = lock.withLock {
+            guard state.consent else { return false }
+            if !force, let last = state.lastSoundSyncAt, t >= last, t.timeIntervalSince(last) < OnePushSounds.syncInterval { return false }
+            return true
+        }
+        guard due else { completion?([], []); return }
+        transport.send(path: "sounds", method: "GET", body: [:], headers: headers()) { [weak self] result in
+            guard let self = self, case .success(let body) = result, let listed = OnePushSounds.parse(body) else { completion?([], []); return }
+            OnePushSounds.apply(listed, endpoint: self.config.endpoint, directory: self.soundDirectory, download: self.soundDownload) { indirilen, silinen in
+                // İndirme yarım kaldıysa damga vurulmaz: eksik dosya bir sonraki açılışta yeniden denenir.
+                let eksik = OnePushSounds.plan(listed: listed, existing: (try? FileManager.default.contentsOfDirectory(atPath: self.soundDirectory.path)) ?? []).download
+                if eksik.isEmpty { self.lock.withLock { self.state.lastSoundSyncAt = t; self.persistLocked() } }
+                completion?(indirilen, silinen)
+            }
+        }
     }
 
     public func inboxItems(limit: Int = 50) -> [InboxItem] { inbox.list(limit: limit) }

@@ -280,7 +280,7 @@ class OnePushClientTest {
     @Test fun ekranlar_kayitla_gider_BOS_liste_alani_YAZMAZ_liste_degisince_yeniden_kayit() {
         var c = client(); c.setPushToken("t1")
         assertFalse(transport.calls.last().body.has("screens"))              // bildirmeyen uygulama paneldeki listeyi değiştirmez
-        assertEquals("0.5.0", transport.calls.last().body.getString("sdk_version"))
+        assertEquals("0.6.0", transport.calls.last().body.getString("sdk_version"))
         c = client(screens = ekranlar); c.flush()                            // uygulama güncellendi: ekran bildiriyor
         assertEquals(listOf("POST register", "POST register"), transport.paths())
         val giden = transport.calls.last().body.getJSONArray("screens")
@@ -636,5 +636,37 @@ class OnePushClientTest {
         assertEquals(once, transport.calls.size)
         c.handle(mapOf("one_push_id" to "p1"), opened = true)                      // listeden düşmüş en eski: yeniden işlenir (sınırın bedeli)
         assertEquals(once + 1, transport.calls.size)
+    }
+
+    // ---- bildirim sesi (0.6.0)
+    @Test fun ses_secimi_OKUNUR_bos_ve_bicime_uymayan_deger_VARSAYILAN_sestir() {
+        fun ses(v: String?) = OnePushPayload.from(mapOf("one_push_id" to "p1", "one_ses" to v))!!.sound
+        assertEquals("sessiz", ses("sessiz")); assertEquals("ding", ses(" ding ")); assertEquals("zil_2", ses("zil_2"))
+        assertNull(ses(null)); assertNull(ses("")); assertNull(ses("  "))
+        assertNull(ses("Ding")); assertNull(ses("ding.mp3")); assertNull(ses("../ding")); assertNull(ses("2ding"))
+        assertNull(ses("a".repeat(61))); assertEquals("a".repeat(60), ses("a".repeat(60)))
+        assertNull(OnePushPayload.from(mapOf("one_push_id" to "p1"))!!.sound)
+        // SDK'nın içindeki hazır sesler (res/raw/onepush_hazir_*): sunucu bu adları gönderir
+        for (ad in listOf("onepush_hazir_ding", "onepush_hazir_cift", "onepush_hazir_melodi", "onepush_hazir_pop", "onepush_hazir_zil")) {
+            assertEquals(ad, ses(ad)); assertEquals("one_push_ses_$ad", OnePushSound.channelId(ad, true))
+        }
+    }
+
+    @Test fun ses_kanali_SECIME_gore_kaynak_BULUNAMAZSA_varsayilan_kanal() {
+        assertEquals("one_push", OnePushSound.channelId(null, false)); assertEquals("one_push", OnePushSound.channelId(null, true))
+        assertEquals("one_push_sessiz", OnePushSound.channelId("sessiz", false)); assertEquals("one_push_sessiz", OnePushSound.channelId("sessiz", true))
+        assertEquals("one_push_ses_ding", OnePushSound.channelId("ding", true))
+        assertEquals("one_push", OnePushSound.channelId("ding", false))          // dosya uygulamada yok: bildirim sessiz kalmaz
+        assertEquals(OnePushSound.DEFAULT_CHANNEL, "one_push"); assertEquals("sessiz", OnePushSound.SILENT)
+    }
+
+    @Test fun cizilen_bildirim_ses_secimini_TASIR_dokunus_ve_olaylar_DEGISMEZ() {
+        val c = client(); c.setPushToken("t")
+        val cizilen = ArrayList<OnePushPayload>(); c.displayer = { cizilen.add(it) }
+        assertTrue(c.handle(mapOf("one_push_id" to "p1", "one_goster" to "1", "one_ses" to "ding", "one_baslik" to "B"), opened = false))
+        assertTrue(c.handle(mapOf("one_push_id" to "p2", "one_goster" to "1", "one_baslik" to "B"), opened = false))
+        assertEquals(listOf("ding", null), cizilen.map { it.sound })
+        assertEquals(listOf("delivered", "delivered"), transport.calls.filter { it.path == "event" }.flatMap { c2 ->
+            val a = c2.body.getJSONArray("events"); (0 until a.length()).map { a.getJSONObject(it).getString("type") } })
     }
 }

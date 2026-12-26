@@ -12,6 +12,8 @@ public struct OnePushPayload: Equatable {
     public static let buttonsKey = "one_dugmeler"
     public static let deepLinkKey = "one_deeplink"
     public static let imageKey = "one_image"
+    /// Çalınabilir ses ekinin adresi (0.6.0): bildirim uzantısı indirip bildirime ekler.
+    public static let audioKey = "one_audio"
     public static let inboxTitleKey = "one_baslik"
     public static let inboxBodyKey = "one_metin"
 
@@ -20,6 +22,7 @@ public struct OnePushPayload: Equatable {
     public let campaignId: String?
     public let deepLink: URL?
     public let imageURL: URL?
+    public let audioURL: URL?
     public let title: String?
     public let body: String?
     /// Aksiyon düğmeleri (yoksa boş).
@@ -34,7 +37,11 @@ public struct OnePushPayload: Equatable {
             ?? OnePushPayload.string(userInfo[OnePushPayload.legacyCampaignKey])
         buttons = OnePushButton.parse(OnePushPayload.string(userInfo[OnePushPayload.buttonsKey]))
         deepLink = OnePushPayload.string(userInfo[OnePushPayload.deepLinkKey]).flatMap(URL.init(string:))
-        imageURL = OnePushPayload.string(userInfo[OnePushPayload.imageKey]).flatMap(URL.init(string:))
+        // Görsel: önce bizim alanımız; yoksa FCM'in `notification.image` için APNs yüküne yazdığı `fcm_options.image`.
+        // 0.5.x yalnız bizim alanımızı okuyordu; sunucu o alanı iOS'a göndermediği için görsel hiç eklenmiyordu.
+        let fcmImage = (userInfo["fcm_options"] as? [AnyHashable: Any]).flatMap { OnePushPayload.string($0["image"]) }
+        imageURL = (OnePushPayload.string(userInfo[OnePushPayload.imageKey]) ?? fcmImage).flatMap(URL.init(string:))
+        audioURL = OnePushPayload.string(userInfo[OnePushPayload.audioKey]).flatMap(URL.init(string:))
         // Başlık/metin: önce bizim alanlarımız, yoksa APNs `aps.alert`.
         var t = OnePushPayload.string(userInfo[OnePushPayload.inboxTitleKey])
         var b = OnePushPayload.string(userInfo[OnePushPayload.inboxBodyKey])

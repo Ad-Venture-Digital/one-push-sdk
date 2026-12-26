@@ -30,6 +30,32 @@ data class OnePushButton(val id: String, val title: String, val link: String?) {
 }
 
 /**
+ * Bildirim sesi (0.6.0). Android'de ses bildirime değil KANALA bağlıdır; bu yüzden her seçim kendi kanalında
+ * gösterilir. Kanal bir kez oluşunca sesi değişmez (kullanıcı ayarlardan değiştirebilir).
+ */
+object OnePushSound {
+    const val SILENT = "sessiz"
+    const val DEFAULT_CHANNEL = "one_push"
+    const val SILENT_CHANNEL = "one_push_sessiz"
+    const val SOUND_CHANNEL_PREFIX = "one_push_ses_"
+    private val NAME = Regex("^[a-z][a-z0-9_]{0,59}$")
+
+    /** Sunucudan gelen değer: `sessiz`, geçerli bir kaynak adı ya da null (boş ve biçime uymayan değer varsayılan sestir). */
+    fun normalize(raw: String?): String? = raw?.trim()?.takeIf { it == SILENT || NAME.matches(it) }
+
+    /**
+     * Bildirimin gösterileceği kanal. Özel ses ancak kaynak uygulamada BULUNDUYSA kendi kanalını alır;
+     * bulunamadıysa varsayılan kanal kullanılır (bildirim sessiz kalmaz).
+     */
+    fun channelId(sound: String?, resourceFound: Boolean): String = when {
+        sound == null -> DEFAULT_CHANNEL
+        sound == SILENT -> SILENT_CHANNEL
+        resourceFound -> SOUND_CHANNEL_PREFIX + sound
+        else -> DEFAULT_CHANNEL
+    }
+}
+
+/**
  * Bizim push'umuzun data alanları. Yönlendirme işareti `one_push_id`: taşıyorsa
  * One'ındır, taşımıyorsa öteki sağlayıcınındır (K12). FCM `RemoteMessage.data`
  * ya da açılış Intent'inin extras'ından Map<String, String> olarak gelir.
@@ -49,6 +75,9 @@ data class OnePushPayload(
     val buttonsRaw: String? = null,
     /** Sunucu bu bildirimi yalnız veriyle gönderdi ve SDK'nın çizmesini istiyor (`one_goster`). */
     val display: Boolean = false,
+    /** Ses seçimi (0.6.0, `one_ses`): null = varsayılan ses, `sessiz`, ya da uygulamanın `res/raw` kaynağının adı.
+     *  Yalnız SDK'nın çizdiği bildirimde uygulanır; sistemin çizdiği bildirim kanalının sesiyle çalar. */
+    val sound: String? = null,
 ) {
     /** Dokunulan yerin bağlantısı: düğmenin kendi bağlantısı varsa o, yoksa (ya da bildirimin gövdesine
      *  dokunulduysa) bildirimin bağlantısı. */
@@ -78,6 +107,8 @@ data class OnePushPayload(
         const val BUTTONS = "one_dugmeler"
         /** Sunucu yalnız veriyle gönderdiğinde yazar: bildirimi sistem değil SDK gösterir. */
         const val DISPLAY = "one_goster"
+        /** SDK'nın çizdiği bildirimde ses seçimi: `sessiz` ya da `res/raw` kaynağının adı. */
+        const val SOUND = "one_ses"
         /** Açılış Intent'inde dokunulan düğmenin kimliği (gövdeye dokunulduysa yoktur). Sunucudan GELMEZ. */
         const val ACTION = "one_dugme"
 
@@ -89,6 +120,7 @@ data class OnePushPayload(
                 title = data[TITLE], body = data[BODY],
                 buttons = OnePushButton.parse(data[BUTTONS]), buttonsRaw = data[BUTTONS]?.takeIf { it.isNotBlank() },
                 display = data[DISPLAY] == "1",
+                sound = OnePushSound.normalize(data[SOUND]),
             )
         }
 

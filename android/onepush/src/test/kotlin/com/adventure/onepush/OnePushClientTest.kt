@@ -509,9 +509,9 @@ class OnePushClientTest {
         assertTrue(c.handle(dugmeli(), opened = true, action = "d2"))
         val e = transport.lastEvents().single { it.getString("type") == "opened" }
         assertEquals("d2", e.getString("action")); assertEquals("p9", e.getString("push_id"))
-        c.handle(dugmeli(), opened = true, action = "d9")                          // bildirimin düğmesi değil: gövde sayılır
+        c.handle(dugmeli("one_push_id" to "p10"), opened = true, action = "d9")    // bildirimin düğmesi değil: gövde sayılır
         assertFalse(transport.lastEvents().single { it.getString("type") == "opened" }.has("action"))
-        c.handle(dugmeli(), opened = true)
+        c.handle(dugmeli("one_push_id" to "p11"), opened = true)
         assertFalse(transport.lastEvents().single { it.getString("type") == "opened" }.has("action"))
         c.handle(dugmeli(), opened = false, action = "d1")                         // alındı olayı düğme taşımaz
         assertFalse(transport.lastEvents().single().has("action"))
@@ -522,8 +522,8 @@ class OnePushClientTest {
         val gelen = ArrayList<OnePushLink>()
         c.onLink = { gelen.add(it) }
         c.handle(dugmeli(), opened = true, action = "d1")
-        c.handle(dugmeli(), opened = true, action = "d2")
-        c.handle(dugmeli(), opened = true)
+        c.handle(dugmeli("one_push_id" to "p10"), opened = true, action = "d2")
+        c.handle(dugmeli("one_push_id" to "p11"), opened = true)
         assertEquals(3, gelen.size)
         assertEquals("app://urun/42?adjust_t=x", gelen[0].url); assertEquals("product", gelen[0].screen?.key)
         assertEquals("42", gelen[0].value); assertEquals("d1", gelen[0].buttonId)
@@ -578,5 +578,63 @@ class OnePushClientTest {
         assertEquals(2, transport.calls.size)                                      // değişmediyse yeniden kayıt yok
         c = client(); c.flush()                                                    // beyan geri alındı: sunucu öğrenir
         assertEquals(3, transport.calls.size); assertFalse(transport.calls.last().body.has("capabilities"))
+    }
+
+    // ---- aynı bildirimin açılışı bir kez işlenir (Android aynı niyeti yeniden verebilir)
+    @Test fun ayni_bildirimin_IKINCI_acilisi_olay_gondermez_yonlendirmez_donusum_penceresini_YENILEMEZ() {
+        val c = client(screens = ekranlar); c.setPushToken("t")
+        val gelen = ArrayList<OnePushLink>(); val kayit = ArrayList<String>()
+        c.onLink = { gelen.add(it) }; c.analyticsLogger = { ad, _ -> kayit.add(ad) }
+        val d = mapOf("one_push_id" to "p1", "one_deeplink" to "app://urun/7")
+        assertTrue(c.handle(d, opened = true))
+        val ilk = transport.calls.size; val ilkAn = c.snapshot.lastOpenedAtMs
+        clock += 60_000
+        assertTrue(c.handle(d, opened = true))                                     // ekran döndü: aynı niyet yeniden geldi
+        assertTrue(c.handle(d, opened = true, action = "d1"))
+        assertEquals(ilk, transport.calls.size); assertEquals(0, c.queue.count)    // ikinci açılış olayı yok
+        assertEquals(1, gelen.size); assertEquals(listOf("one_push_open"), kayit)  // yeniden yönlendirme ve analitik kaydı yok
+        assertEquals(ilkAn, c.snapshot.lastOpenedAtMs)                             // dönüşüm penceresi ilk açılıştan sayılır
+        assertTrue(c.handle(mapOf("one_push_id" to "p2", "one_deeplink" to "app://home"), opened = true))   // başka bildirim etkilenmez
+        assertEquals(2, gelen.size)
+        assertEquals("opened", transport.lastEvents().single().getString("type"))
+        assertTrue(c.handle(d, opened = false))                                    // teslim olayı bu kapıya girmez
+        assertEquals("delivered", transport.lastEvents().single().getString("type"))
+    }
+
+    @Test fun islenen_acilis_YENIDEN_BASLATMADAN_sonra_da_hatirlanir_ONAY_KAPALIYKEN_de_ve_eski_durum_dosyasi_okunur() {
+        var c = client(screens = ekranlar); c.setPushToken("t")
+        c.handle(mapOf("one_push_id" to "p1", "one_deeplink" to "app://home"), opened = true)
+        c = client(screens = ekranlar)                                             // süreç öldü, uygulama Son kullanılanlar'dan açıldı
+        var sayac = 0; c.onLink = { sayac++ }
+        val once = transport.calls.size
+        assertTrue(c.handle(mapOf("one_push_id" to "p1", "one_deeplink" to "app://home"), opened = true))
+        assertEquals(0, sayac); assertEquals(once, transport.calls.size)
+        c.setConsent(false)
+        c.handle(mapOf("one_push_id" to "p5", "one_deeplink" to "app://home"), opened = true)   // onay kapalı: yönlendirir, olay göndermez
+        c.handle(mapOf("one_push_id" to "p5", "one_deeplink" to "app://home"), opened = true)
+        assertEquals(1, sayac)                                                     // onay kapalıyken de tekrar yönlendirmez
+        c = client(screens = ekranlar); c.onLink = { sayac++ }
+        c.handle(mapOf("one_push_id" to "p5", "one_deeplink" to "app://home"), opened = true)
+        assertEquals(1, sayac)
+        val dosya = File(dir, "onepush_state.json").takeIf { it.exists() } ?: dir.listFiles()!!.first { it.readText().contains("handled_opens") }
+        val o = JSONObject(dosya.readText()); o.remove("handled_opens"); dosya.writeText(o.toString())   // 0.5.0 öncesi durum dosyası: alan yok
+        c = client(screens = ekranlar); c.onLink = { sayac++ }
+        assertTrue(c.snapshot.handledOpens.isEmpty())
+        c.setConsent(true)
+        c.handle(mapOf("one_push_id" to "p5", "one_deeplink" to "app://home"), opened = true)
+        assertEquals(2, sayac)
+    }
+
+    @Test fun islenen_acilis_listesi_SINIRLIDIR_en_eski_duser_son_yirmi_HATIRLANIR() {
+        val c = client(); c.setPushToken("t")
+        for (i in 1..OnePushClient.HANDLED_OPENS_MAX + 1) c.handle(mapOf("one_push_id" to "p$i"), opened = true)
+        assertEquals(OnePushClient.HANDLED_OPENS_MAX, c.snapshot.handledOpens.size)
+        assertEquals("p2", c.snapshot.handledOpens.first()); assertEquals("p${OnePushClient.HANDLED_OPENS_MAX + 1}", c.snapshot.handledOpens.last())
+        val once = transport.calls.size
+        c.handle(mapOf("one_push_id" to "p2"), opened = true)                      // listede: tekrar
+        c.handle(mapOf("one_push_id" to "p${OnePushClient.HANDLED_OPENS_MAX}"), opened = true)
+        assertEquals(once, transport.calls.size)
+        c.handle(mapOf("one_push_id" to "p1"), opened = true)                      // listeden düşmüş en eski: yeniden işlenir (sınırın bedeli)
+        assertEquals(once + 1, transport.calls.size)
     }
 }

@@ -33,6 +33,10 @@ class OnePushClient(
         var permission: String = "unknown",
         var lastOpenedPushId: String? = null,
         var lastOpenedAtMs: Long? = null,
+        /** Açılışı işlenmiş son bildirimlerin kimlikleri (en çok `HANDLED_OPENS_MAX`). Android aynı açılış niyetini yeniden
+         *  verebilir (ekran döndü, uygulama Son kullanılanlar'dan yeniden açıldı); listedeki bildirimin açılışı ikinci kez
+         *  işlenmez. Yalnız cihazda durur, sunucuya gitmez; onay kapalıyken de yazılır (yönlendirme de tekrarlanmasın). */
+        var handledOpens: MutableList<String> = ArrayList(),
         var registrationPending: Boolean = false,
         /** Sunucuya en son BAŞARIYLA giden kayıt gövdesinin özeti: token aynıyken sürüm, işletim sistemi, dil ya da
          *  saat dilimi değişirse özet tutmaz ve kayıt yeniden gider (eskiden sunucu eski sürümü göstermeye devam ediyordu). */
@@ -48,6 +52,9 @@ class OnePushClient(
     companion object {
         /** Kayıtta beyan edilen yetenek: yalnız veriyle gelen bildirimi (düğmeli bildirim) SDK çizer. */
         const val CAPABILITY_BUTTONS = "buttons"
+        /** Açılışı işlenmiş kaç bildirim hatırlanır. Tek kimlik yetmez: uygulama yeni niyeti `setIntent` ile saklamıyorsa
+         *  ekran döndüğünde ESKİ bildirimin niyeti geri gelir. */
+        const val HANDLED_OPENS_MAX = 20
     }
 
     private val stateFile = File(storageDir.apply { mkdirs() }, "state.json")
@@ -115,6 +122,8 @@ class OnePushClient(
         val p = OnePushPayload.from(data) ?: return false
         // Yalnız bildirimin kendi düğmelerinden biri kabul edilir: tanınmayan kimlik gövdeye dokunuş sayılır.
         val button = p.buttons.firstOrNull { it.id == action }?.id
+        // Aynı bildirimin açılışı bir kez işlenir: tekrar gelen niyet yeniden yönlendirmez, açılışı ve dönüşüm penceresini yenilemez.
+        if (opened && !firstOpen(p.pushId)) return true
         if (opened) openedLink(p, button)?.let { onLink?.invoke(it) }
         // Çizim bir ölçüm değildir: onay kapalıyken de yapılır (bildirim cihaza ulaştıysa kullanıcı onu görmeli).
         else if (p.display) displayer?.invoke(p)
@@ -135,6 +144,15 @@ class OnePushClient(
         }
         flush()
         return true
+    }
+
+    /** Bu bildirimin açılışı ilk kez mi işleniyor; ilkse kimliği hatırlar. */
+    private fun firstOpen(pushId: String): Boolean = synchronized(lock) {
+        if (pushId in state.handledOpens) return@synchronized false
+        state.handledOpens.add(pushId)
+        while (state.handledOpens.size > HANDLED_OPENS_MAX) state.handledOpens.removeAt(0)
+        persistLocked()
+        true
     }
 
     private fun openedLink(p: OnePushPayload, button: String? = null): OnePushLink? =
@@ -243,7 +261,7 @@ class OnePushClient(
     }
 
     // ---- durum
-    internal val snapshot: State get() = synchronized(lock) { state.copy(attributes = LinkedHashMap(state.attributes), tags = ArrayList(state.tags)) }
+    internal val snapshot: State get() = synchronized(lock) { state.copy(attributes = LinkedHashMap(state.attributes), tags = ArrayList(state.tags), handledOpens = ArrayList(state.handledOpens)) }
 
     private fun snapshotJson(): String = JSONObject().apply {
         put("token", state.token); put("previous_token", state.previousToken)
@@ -251,6 +269,7 @@ class OnePushClient(
         put("attributes", JSONObject(state.attributes as Map<*, *>)); put("tags", JSONArray(state.tags))
         put("consent", state.consent); put("permission", state.permission)
         put("last_opened_push_id", state.lastOpenedPushId); put("last_opened_at", state.lastOpenedAtMs)
+        put("handled_opens", JSONArray(state.handledOpens))
         put("registration_pending", state.registrationPending); put("last_sent_digest", state.lastSentDigest)
         put("last_app_open_at", state.lastAppOpenAtMs); put("app_open_pending", state.appOpenPending)
     }.toString()
@@ -274,6 +293,7 @@ class OnePushClient(
             permission = o.optString("permission", "unknown"),
             lastOpenedPushId = o.nullStr("last_opened_push_id"),
             lastOpenedAtMs = if (o.isNull("last_opened_at")) null else o.getLong("last_opened_at"),
+            handledOpens = o.optJSONArray("handled_opens")?.let { a -> MutableList(a.length()) { a.getString(it) } } ?: ArrayList(),
             registrationPending = o.optBoolean("registration_pending", false),
             lastSentDigest = o.nullStr("last_sent_digest"),
             lastAppOpenAtMs = if (o.isNull("last_app_open_at")) null else o.getLong("last_app_open_at"),

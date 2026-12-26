@@ -45,6 +45,8 @@ class OnePushFlutterPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, Act
                     environment = env,
                     guestMode = call.argument<Boolean>("guestMode") ?: true,
                 ))
+                // Başlatma arayüz açıldıktan sonra gelir: çekirdeğin dinlediği "ekran başladı" bildirimi çoktan geçti.
+                if (activity != null) OnePush.appOpened()
                 result.success(null)
             }
             "setPushToken" -> { OnePush.setPushToken(call.argument("token") ?: ""); result.success(null) }

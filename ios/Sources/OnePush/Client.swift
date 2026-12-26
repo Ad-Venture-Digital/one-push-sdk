@@ -22,6 +22,12 @@ public final class OnePushClient {
         /// yeniden gider. Eskiden kayıt yalnız durum (token, kullanıcı, etiket…) değişince gidiyordu
         /// ve sunucu güncellenen uygulamanın eski sürümünü göstermeye devam ediyordu (28 Kas 2026).
         var lastSentDigest: String?
+        /// Son gönderilen (kuyruğa giren) `one_app_open` olayının anı; aralık dolmadan yenisi gönderilmez.
+        var lastAppOpenAt: Date?
+        /// Uygulama açıldı ama token henüz yoktu: olay token gelince gönderilir (tokensiz olay sunucuda hiçbir
+        /// cihaza bağlanamaz). Diskte tutulur: token o oturumda gelmeden uygulama kapanırsa açılış kaybolmaz,
+        /// token sonraki bir oturumda (arka planda da olsa) gelince gider. Eski durum dosyasında yoktur (nil = yok).
+        var appOpenPending: Bool?
     }
 
     public let config: OnePushConfig
@@ -40,7 +46,6 @@ public final class OnePushClient {
     private var rerun = false
     /// Durum her değiştiğinde artar; kayıt cevabı geldiğinde gönderilen hâlin hâlâ güncel olup olmadığı bununla anlaşılır.
     private var revision = 0
-
     /// GA4 köprüsü: açılışta `one_push_open{push_id, push_turu, kampanya_id}` yazılır.
     /// Firebase adaptörü bunu `Analytics.logEvent` ile bağlar; çekirdek Firebase bilmez.
     public var analyticsLogger: ((String, [String: String]) -> Void)?
@@ -83,6 +88,7 @@ public final class OnePushClient {
             $0.token = token
             if $0.previousToken == token { $0.previousToken = nil }
         }
+        if lock.withLock({ state.appOpenPending == true }) { appOpened() }
     }
     public func setAppInstanceId(_ id: String) { mutate { $0.appInstanceId = id } }
     public func setUserId(_ id: String?) { mutate { $0.userId = id } }
@@ -102,7 +108,9 @@ public final class OnePushClient {
             transport.send(path: "register", method: "DELETE", body: ["token": t], headers: headers()) { _ in }
             return
         }
-        mutate { $0.consent = granted }
+        // Onay kapanınca bekleyen açılış da düşer: onay geri gelince eski açılış bildirilmez. (Bekleyen açılış
+        // yalnız token yokken olur; token varken yukarıdaki dal çalışır ve orada bekleyen bir şey bulunmaz.)
+        mutate { $0.consent = granted; if !granted { $0.appOpenPending = nil } }
     }
 
     private func mutate(_ change: (inout State) -> Void) {
@@ -166,6 +174,34 @@ public final class OnePushClient {
         }
         queue.append(PushEvent(kind: .track, pushId: pid, eventName: event, params: params.isEmpty ? nil : params,
                                ts: t, environment: environment))
+        flush()
+    }
+
+    /// Uygulama öne geldi: `one_app_open` olayı gönderilir. En çok `appOpenInterval`de bir; onay kapalıyken
+    /// ya da `autoAppOpen` kapalıyken gönderilmez. Olay alan taşımaz ve bir bildirime BAĞLANMAZ (bir
+    /// dönüşüm değildir; bağlansaydı her açılış son bildirimin dönüşümü sayılırdı). `OnePush` bunu
+    /// kendisi çağırır; uygulamanın çağırması gerekmez.
+    public func appOpened() {
+        guard config.autoAppOpen else { return }
+        let t = now()
+        let due: Bool = lock.withLock {
+            guard state.consent else { return false }
+            guard state.token != nil else {
+                if state.appOpenPending != true { state.appOpenPending = true; persistLocked() }
+                return false
+            }
+            // Saat geri alındıysa (son > şimdi) aralık ölçülemez: olay gönderilir.
+            if let last = state.lastAppOpenAt, t >= last, t.timeIntervalSince(last) < config.appOpenInterval { return false }
+            // Bekleyen açılış yalnız hiç gönderim yapılmamışken olur (token bir kez gelince geri gitmez),
+            // yani buraya ulaşır ve aşağıdaki yazımla birlikte diskten de düşer.
+            state.appOpenPending = nil
+            state.lastAppOpenAt = t
+            persistLocked()
+            return true
+        }
+        guard due else { return }
+        queue.append(PushEvent(kind: .track, pushId: nil, eventName: onePushAppOpenEvent, params: nil, ts: t,
+                               environment: environment))
         flush()
     }
 

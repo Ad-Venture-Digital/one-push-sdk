@@ -2,12 +2,14 @@ package com.adventure.onepush
 
 import android.Manifest
 import android.app.Activity
+import android.app.Application
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Bundle
 import java.io.File
 import java.util.Locale
 import java.util.TimeZone
@@ -31,6 +33,8 @@ import java.util.TimeZone
 object OnePush {
     @Volatile private var shared: OnePushClient? = null
     val client: OnePushClient? get() = shared
+    private var lifecycleRegistered = false
+    private var startedActivities = 0
 
     fun start(context: Context, config: OnePushConfig): OnePushClient {
         val app = context.applicationContext
@@ -43,7 +47,36 @@ object OnePush {
         shared = c
         c.setPermission(permissionStatus(app))
         c.flush()
+        observeForeground(app)
+        // `start` bir ekran zaten açıkken çağrıldıysa (Flutter / React Native: başlatma arayüzden sonra gelir)
+        // "ekran başladı" bildirimi çoktan geçmiştir; bu açılış sayılmadan kalmasın. Ekran yoksa (bildirimle
+        // uyanan arka plan süreci) açılış SAYILMAZ: bildirim almak uygulamayı açmak değildir.
+        if (context is Activity) c.appOpened()
         return c
+    }
+
+    /**
+     * Uygulama öne geldiğinde açılış olayı yazılır. Yalnız ekran yaşam döngüsü DİNLENİR (ilk ekran başladığında);
+     * hiçbir şey ele geçirilmez (misafir modu, K12). Süreç önceliğine bakılmaz: bildirim alan arka plan süreci de
+     * bir an "ön planda" görünür ve sessiz kullanıcıyı etkin gösterirdi.
+     */
+    private fun observeForeground(app: Context) {
+        val application = app as? Application ?: return
+        synchronized(this) { if (lifecycleRegistered) return; lifecycleRegistered = true }
+        application.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
+            override fun onActivityStarted(activity: Activity) {
+                val first = synchronized(this@OnePush) { startedActivities++ == 0 }
+                if (first) shared?.appOpened()
+            }
+            override fun onActivityStopped(activity: Activity) {
+                synchronized(this@OnePush) { if (startedActivities > 0) startedActivities-- }
+            }
+            override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {}
+            override fun onActivityResumed(activity: Activity) {}
+            override fun onActivityPaused(activity: Activity) {}
+            override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}
+            override fun onActivityDestroyed(activity: Activity) {}
+        })
     }
 
     /** Testler ve adaptörler için: hazır istemciyi paylaşılan yap. */
@@ -59,6 +92,9 @@ object OnePush {
     fun setConsent(granted: Boolean) { shared?.setConsent(granted) }
     fun track(event: String, params: Map<String, String> = emptyMap()) { shared?.track(event, params) }
     fun flush() { shared?.flush() }
+    /** Açılış olayını elle bildirir. SDK bunu ilk ekran başlayınca kendisi yapar; `start`ı ekran açıldıktan sonra
+     *  uygulama bağlamıyla çağıran adaptörler içindir. Aralık kuralı burada da geçerlidir. */
+    fun appOpened() { shared?.appOpened() }
 
     /** Payload bizim mi? Misafir modunda uygulamanın yönlendirme kararı. */
     fun isOnePushMessage(data: Map<String, String?>?): Boolean = OnePushPayload.isOnePush(data)

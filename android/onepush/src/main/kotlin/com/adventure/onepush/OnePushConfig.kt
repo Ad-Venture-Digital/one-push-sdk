@@ -1,6 +1,10 @@
 package com.adventure.onepush
 
-const val ONE_PUSH_SDK_VERSION = "0.3.0"
+const val ONE_PUSH_SDK_VERSION = "0.4.0"
+
+/** SDK'nın kendiliğinden gönderdiği "uygulama açıldı" olayının adı. Panelde hareketsizlik tetiği
+ *  ("N gündür açmayan kullanıcı") bu olayı izler; adı sunucudaki önerilen adla aynıdır. */
+const val ONE_PUSH_APP_OPEN_EVENT = "one_app_open"
 
 /** Gönderimde seçilebilen hedef ortam; SDK ortamı KENDİSİ bildirir (K16/K26). */
 enum class OnePushEnvironment(val wire: String) {
@@ -24,4 +28,9 @@ data class OnePushConfig(
     /** Uygulamanın bildirimle açılabilen ekranları. Kayıtla birlikte panele gider; panelde onaylanan ekran
      *  kampanyalarda bağlantı hedefi olur. Boşsa hiçbir şey bildirilmez (paneldeki liste değişmez). */
     val screens: List<OnePushScreen> = emptyList(),
+    /** Uygulama öne geldiğinde `one_app_open` olayı kendiliğinden gönderilir (alan taşımaz, bir bildirime bağlanmaz).
+     *  Panel "N gündür açmayan kullanıcı" kuralını bununla ölçer. Kapatılırsa o kural bu uygulamada kimseyi hedeflemez. */
+    val autoAppOpen: Boolean = true,
+    /** Açılış olayı en çok bu aralıkta bir gönderilir (uygulama gün içinde defalarca öne gelir). */
+    val appOpenIntervalMs: Long = 6L * 3600 * 1000,
 )

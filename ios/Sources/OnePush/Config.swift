@@ -1,7 +1,11 @@
 import Foundation
 
 /// SDK sürümü — sunucuya `sdk_version` olarak gider.
-public let onePushSDKVersion = "0.3.0"
+public let onePushSDKVersion = "0.4.0"
+
+/// SDK'nın kendiliğinden gönderdiği "uygulama açıldı" olayının adı. Panelde hareketsizlik tetiği
+/// ("N gündür açmayan kullanıcı") bu olayı izler; adı sunucudaki önerilen adla aynıdır.
+public let onePushAppOpenEvent = "one_app_open"
 
 /// Gönderimde seçilebilen hedef ortam (docs/ONE_PUSH_PLANI.md K16/K26).
 /// SDK ortamı KENDİSİ bildirir; `auto` dışında bir değer yalnız test amaçlı ezmedir.
@@ -29,6 +33,12 @@ public struct OnePushConfig {
     /// Uygulamanın bildirimle açılabilen ekranları. Kayıtla birlikte panele gider; panelde onaylanan
     /// ekran kampanyalarda bağlantı hedefi olur. Boşsa hiçbir şey bildirilmez (paneldeki liste değişmez).
     public var screens: [OnePushScreen]
+    /// Uygulama öne geldiğinde `one_app_open` olayı kendiliğinden gönderilir (alan taşımaz, bir bildirime
+    /// bağlanmaz). Panel "N gündür açmayan kullanıcı" kuralını bununla ölçer. Kapatılırsa o kural bu
+    /// uygulamada kimseyi hedeflemez.
+    public var autoAppOpen: Bool
+    /// Açılış olayı en çok bu aralıkta bir gönderilir (uygulama gün içinde defalarca öne gelir).
+    public var appOpenInterval: TimeInterval
 
     public init(appKey: String,
                 endpoint: URL = URL(string: "https://one.adventuredigital.com/push/v1")!,
@@ -37,7 +47,9 @@ public struct OnePushConfig {
                 attributionWindow: TimeInterval = 72 * 3600,
                 batchSize: Int = 50,
                 logger: ((String) -> Void)? = nil,
-                screens: [OnePushScreen] = []) {
+                screens: [OnePushScreen] = [],
+                autoAppOpen: Bool = true,
+                appOpenInterval: TimeInterval = 6 * 3600) {
         self.appKey = appKey
         self.endpoint = endpoint
         self.environment = environment
@@ -46,5 +58,7 @@ public struct OnePushConfig {
         self.batchSize = batchSize
         self.logger = logger
         self.screens = screens
+        self.autoAppOpen = autoAppOpen
+        self.appOpenInterval = appOpenInterval
     }
 }

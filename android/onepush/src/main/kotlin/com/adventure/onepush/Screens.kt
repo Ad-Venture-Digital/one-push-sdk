@@ -45,7 +45,7 @@ data class OnePushScreen(val key: String, val title: String, val link: String) {
  * @param screen bağlantının eşleştiği bildirilmiş ekran; hiçbiriyle eşleşmiyorsa null
  * @param value yer tutuculu ekranda değer (ör. ürün kimliği); ekran değer almıyorsa null
  */
-data class OnePushLink(val url: String, val screen: OnePushScreen?, val value: String?)
+data class OnePushLink(val url: String, val screen: OnePushScreen?, val value: String?, val buttonId: String? = null)
 
 internal object OnePushLinks {
     /** Panel, uygulamanın Adjust bağlantı kodu tanımlıysa bağlantıya bu önekle alan ekler. */

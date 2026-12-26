@@ -1,6 +1,6 @@
 package com.adventure.onepush
 
-const val ONE_PUSH_SDK_VERSION = "0.4.0"
+const val ONE_PUSH_SDK_VERSION = "0.5.0"
 
 /** SDK'nın kendiliğinden gönderdiği "uygulama açıldı" olayının adı. Panelde hareketsizlik tetiği
  *  ("N gündür açmayan kullanıcı") bu olayı izler; adı sunucudaki önerilen adla aynıdır. */
@@ -33,4 +33,15 @@ data class OnePushConfig(
     val autoAppOpen: Boolean = true,
     /** Açılış olayı en çok bu aralıkta bir gönderilir (uygulama gün içinde defalarca öne gelir). */
     val appOpenIntervalMs: Long = 6L * 3600 * 1000,
+    /** SDK'nın çizdiği bildirimin (düğmeli bildirim) küçük simgesi: tek renkli bir çizim kaynağı. Verilmezse
+     *  uygulamanın kendi simgesi kullanılır; renkli simge durum çubuğunda düz bir kare görünür. */
+    val smallIcon: Int? = null,
+    /**
+     * Uygulama, yalnız veriyle gelen bildirimi SDK'nın çizmesini KABUL EDİYOR (varsayılan kapalı). Açıkken kayıt
+     * sunucuya `capabilities: ["buttons"]` bildirir ve sunucu düğmeli bildirimi bu cihaza yalnız veriyle gönderir.
+     * Açmadan önce iki şart: SDK `Application.onCreate` içinde başlatılır (bildirimle uyanan arka plan sürecinde de
+     * hazır olsun) ve uygulamanın mesaj servisi arka planda gelen mesajı da `OnePush.handle`a verir. Şartlar
+     * sağlanmadan açılırsa düğmeli bildirim arka planda HİÇ görünmez; bu yüzden SDK sürümünden çıkarılmaz, beyan edilir.
+     */
+    val drawNotifications: Boolean = false,
 )

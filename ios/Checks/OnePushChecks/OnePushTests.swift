@@ -580,7 +580,7 @@ final class OnePushTests: XCTestCase {
         var c = makeClient()
         c.setPushToken("t1")
         XCTAssertTrue(transport.calls.last?.body["screens"] == nil)          // bildirmeyen uygulama paneldeki listeyi değiştirmez
-        XCTAssertEqual(transport.calls.last?.body["sdk_version"] as? String, "0.4.0")
+        XCTAssertEqual(transport.calls.last?.body["sdk_version"] as? String, "0.5.0")
         c = makeClient(screens: OnePushTests.ekranlar)                       // uygulama güncellendi: ekran bildiriyor
         c.flush()
         XCTAssertEqual(transport.paths(), ["POST register", "POST register"])

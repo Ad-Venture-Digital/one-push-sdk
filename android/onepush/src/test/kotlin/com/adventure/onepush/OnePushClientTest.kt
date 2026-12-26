@@ -47,9 +47,10 @@ class OnePushClientTest {
 
     private fun client(env: OnePushEnvironment = OnePushEnvironment.TEST, executor: Executor = direct,
                        appVersion: String = "1.2 (34)", locale: String = "tr_TR",
-                       screens: List<OnePushScreen> = emptyList(), autoAppOpen: Boolean = true): OnePushClient = OnePushClient(
+                       screens: List<OnePushScreen> = emptyList(), autoAppOpen: Boolean = true,
+                       drawNotifications: Boolean = false): OnePushClient = OnePushClient(
         config = OnePushConfig(appKey = "app_abc", environment = env, attributionWindowMs = 3_600_000, screens = screens,
-            autoAppOpen = autoAppOpen, appOpenIntervalMs = 6L * 3_600_000),
+            autoAppOpen = autoAppOpen, appOpenIntervalMs = 6L * 3_600_000, drawNotifications = drawNotifications),
         transport = transport, storageDir = dir,
         device = DeviceInfo(appVersion, "14", "Samsung SM-S911B", locale, "Europe/Istanbul"),
         environment = env, bundleId = "com.lumvio.app", now = { clock }, executor = executor,
@@ -279,7 +280,7 @@ class OnePushClientTest {
     @Test fun ekranlar_kayitla_gider_BOS_liste_alani_YAZMAZ_liste_degisince_yeniden_kayit() {
         var c = client(); c.setPushToken("t1")
         assertFalse(transport.calls.last().body.has("screens"))              // bildirmeyen uygulama paneldeki listeyi değiştirmez
-        assertEquals("0.4.0", transport.calls.last().body.getString("sdk_version"))
+        assertEquals("0.5.0", transport.calls.last().body.getString("sdk_version"))
         c = client(screens = ekranlar); c.flush()                            // uygulama güncellendi: ekran bildiriyor
         assertEquals(listOf("POST register", "POST register"), transport.paths())
         val giden = transport.calls.last().body.getJSONArray("screens")
@@ -460,5 +461,122 @@ class OnePushClientTest {
         val ilk = transport.calls.size
         clock -= 86_400_000L; c.appOpened()
         assertEquals(ilk + 1, transport.calls.size)
+    }
+
+    // ---- aksiyon düğmeleri (0.5.0)
+    private val dugmeler = """[{"id":"d1","baslik":"Dinle","hedef":"app://urun/42?adjust_t=x"},{"id":"d2","baslik":"Sonra"}]"""
+    private fun dugmeli(vararg ek: Pair<String, String?>): Map<String, String?> =
+        mapOf("one_push_id" to "p9", "one_baslik" to "B", "one_metin" to "M", "one_deeplink" to "app://home", "one_dugmeler" to dugmeler) + ek
+
+    @Test fun dugmeler_AYRISTIRILIR_bozuk_alan_DUGMESIZ_yarim_satir_ATLANIR() {
+        val b = OnePushButton.parse(dugmeler)
+        assertEquals(listOf(OnePushButton("d1", "Dinle", "app://urun/42?adjust_t=x"), OnePushButton("d2", "Sonra", null)), b)
+        assertTrue(OnePushButton.parse(null).isEmpty()); assertTrue(OnePushButton.parse("  ").isEmpty())
+        assertTrue(OnePushButton.parse("{bozuk").isEmpty()); assertTrue(OnePushButton.parse("{\"id\":\"d1\"}").isEmpty())
+        val yarim = OnePushButton.parse("""[{"id":"d1"},{"baslik":"x"},"dize",{"id":"d3","baslik":"Tam","hedef":" "}]""")
+        assertEquals(listOf(OnePushButton("d3", "Tam", null)), yarim)             // boş bağlantı bağlantı sayılmaz
+        val p = OnePushPayload.from(dugmeli())!!
+        assertEquals(b, p.buttons); assertEquals(dugmeler, p.buttonsRaw)
+        val duz = OnePushPayload.from(mapOf("one_push_id" to "p1"))!!
+        assertTrue(duz.buttons.isEmpty()); assertNull(duz.buttonsRaw)
+    }
+
+    @Test fun goster_isareti_YALNIZ_bir_ise_ve_baglanti_DUGMENINKI_yoksa_BILDIRIMINKI() {
+        assertTrue(OnePushPayload.from(dugmeli("one_goster" to "1"))!!.display)
+        assertFalse(OnePushPayload.from(dugmeli())!!.display)
+        assertFalse(OnePushPayload.from(dugmeli("one_goster" to "0"))!!.display)
+        assertFalse(OnePushPayload.from(dugmeli("one_goster" to "true"))!!.display)
+        val p = OnePushPayload.from(dugmeli())!!
+        assertEquals("app://urun/42?adjust_t=x", p.linkFor("d1"))
+        assertEquals("app://home", p.linkFor("d2"))                                // düğmenin bağlantısı yok: bildiriminki
+        assertEquals("app://home", p.linkFor(null)); assertEquals("app://home", p.linkFor("d9"))
+        assertNull(OnePushPayload.from(mapOf("one_push_id" to "p1", "one_deeplink" to " "))!!.linkFor(null))
+    }
+
+    @Test fun dokunus_niyetlerinin_istek_kodu_GOVDE_ve_HER_DUGME_icin_AYRI() {
+        val p = OnePushPayload.from(dugmeli())!!
+        val kodlar = listOf(p.requestCode(null), p.requestCode("d1"), p.requestCode("d2"), p.requestCode("d3"))
+        assertEquals(4, kodlar.toSet().size)                                       // aynı kod: her dokunuş son düğme sayılırdı
+        assertEquals(p.requestCode("d1"), OnePushPayload.from(dugmeli())!!.requestCode("d1"))   // belirlenimli
+        val baska = OnePushPayload.from(dugmeli("one_push_id" to "p10"))!!
+        assertTrue(baska.requestCode("d1") != p.requestCode("d1"))                 // başka bildirimin düğmesi ayrı niyet
+        assertEquals("p9".hashCode(), p.notificationId)
+        assertTrue(baska.notificationId != p.notificationId)
+    }
+
+    @Test fun acilis_DOKUNULAN_dugmeyi_action_olarak_bildirir_TANINMAYAN_kimligi_YAZMAZ() {
+        val c = client(); c.setPushToken("t")
+        assertTrue(c.handle(dugmeli(), opened = true, action = "d2"))
+        val e = transport.lastEvents().single { it.getString("type") == "opened" }
+        assertEquals("d2", e.getString("action")); assertEquals("p9", e.getString("push_id"))
+        c.handle(dugmeli(), opened = true, action = "d9")                          // bildirimin düğmesi değil: gövde sayılır
+        assertFalse(transport.lastEvents().single { it.getString("type") == "opened" }.has("action"))
+        c.handle(dugmeli(), opened = true)
+        assertFalse(transport.lastEvents().single { it.getString("type") == "opened" }.has("action"))
+        c.handle(dugmeli(), opened = false, action = "d1")                         // alındı olayı düğme taşımaz
+        assertFalse(transport.lastEvents().single().has("action"))
+    }
+
+    @Test fun baglanti_kancasi_DUGMENIN_baglantisini_ve_kimligini_verir() {
+        val c = client(screens = ekranlar); c.setPushToken("t")
+        val gelen = ArrayList<OnePushLink>()
+        c.onLink = { gelen.add(it) }
+        c.handle(dugmeli(), opened = true, action = "d1")
+        c.handle(dugmeli(), opened = true, action = "d2")
+        c.handle(dugmeli(), opened = true)
+        assertEquals(3, gelen.size)
+        assertEquals("app://urun/42?adjust_t=x", gelen[0].url); assertEquals("product", gelen[0].screen?.key)
+        assertEquals("42", gelen[0].value); assertEquals("d1", gelen[0].buttonId)
+        assertEquals("app://home", gelen[1].url); assertEquals("d2", gelen[1].buttonId)   // bağlantısız düğme: bildirimin bağlantısı, düğmenin kimliği
+        assertEquals("app://home", gelen[2].url); assertNull(gelen[2].buttonId)
+        assertEquals("d1", c.linkFor(dugmeli(), "d1")?.buttonId); assertEquals("product", c.linkFor(dugmeli(), "d1")?.screen?.key)
+        assertNull(c.linkFor(dugmeli())?.buttonId); assertEquals("home", c.linkFor(dugmeli())?.screen?.key)
+        assertNull(c.linkFor(dugmeli(), "d9")?.buttonId)
+    }
+
+    @Test fun goster_isaretli_bildirimi_CIZEN_kanca_ALINDI_aninda_bir_kez_cagrilir() {
+        val c = client(); c.setPushToken("t")
+        val cizilen = ArrayList<OnePushPayload>()
+        c.displayer = { cizilen.add(it) }
+        assertTrue(c.handle(dugmeli("one_goster" to "1"), opened = false))
+        assertEquals(1, cizilen.size); assertEquals(2, cizilen[0].buttons.size); assertEquals("B", cizilen[0].title)
+        assertEquals("delivered", transport.lastEvents().single().getString("type"))   // çizim teslim kaydının yerine geçmez
+        c.handle(dugmeli(), opened = false)                                        // işaretsiz: sistem gösterdi, biz çizmeyiz (çift bildirim olurdu)
+        c.handle(dugmeli("one_goster" to "1"), opened = true)                      // dokunuş yeniden çizdirmez
+        assertFalse(c.handle(mapOf("custom" to "x", "one_goster" to "1"), opened = false))   // bizim değil
+        assertEquals(1, cizilen.size)
+    }
+
+    @Test fun goster_isaretli_bildirim_ONAY_KAPALIYKEN_de_cizilir_olay_GITMEZ_kanca_YOKSA_cokmez() {
+        val c = client(); c.setPushToken("t"); c.setConsent(false)
+        val once = transport.calls.size
+        var sayac = 0
+        c.displayer = { sayac++ }
+        assertTrue(c.handle(dugmeli("one_goster" to "1"), opened = false))
+        assertEquals(1, sayac)                                                     // cihaza ulaşan bildirim görünmeden kaybolmaz
+        assertEquals(once, transport.calls.size); assertEquals(0, c.queue.count)
+        val kancasiz = client()
+        assertTrue(kancasiz.handle(dugmeli("one_goster" to "1"), opened = false))
+    }
+
+    @Test fun dugmeli_acilis_olayi_KUYRUKTA_saklanir_ve_geri_okunur() {
+        val e = PushEvent(EventKind.OPENED, "p9", null, null, 1_800_000_000_000L, OnePushEnvironment.TEST, action = "d3")
+        val geri = PushEvent.fromJson(JSONObject(e.toJson().toString()))
+        assertEquals(e, geri)
+        val duz = PushEvent(EventKind.OPENED, "p9", null, null, 1_800_000_000_000L, OnePushEnvironment.TEST)
+        assertFalse(duz.toJson().has("action")); assertNull(PushEvent.fromJson(duz.toJson()).action)
+    }
+
+    @Test fun cizim_beyani_KAYITTA_yetenek_olarak_gider_KAPALIYKEN_alan_YAZILMAZ_degisince_yeniden_kayit() {
+        var c = client(); c.setPushToken("t1")
+        assertFalse(transport.calls.last().body.has("capabilities"))               // beyan etmeyen cihaza sunucu yalnız veriyle göndermez
+        c = client(drawNotifications = true); c.flush()                            // uygulama güncellendi: çizimi beyan ediyor
+        assertEquals(listOf("POST register", "POST register"), transport.paths())
+        val y = transport.calls.last().body.getJSONArray("capabilities")
+        assertEquals(1, y.length()); assertEquals("buttons", y.getString(0))
+        c = client(drawNotifications = true); c.flush()
+        assertEquals(2, transport.calls.size)                                      // değişmediyse yeniden kayıt yok
+        c = client(); c.flush()                                                    // beyan geri alındı: sunucu öğrenir
+        assertEquals(3, transport.calls.size); assertFalse(transport.calls.last().body.has("capabilities"))
     }
 }

@@ -1,7 +1,7 @@
 import Foundation
 
 /// SDK sürümü — sunucuya `sdk_version` olarak gider.
-public let onePushSDKVersion = "0.4.0"
+public let onePushSDKVersion = "0.5.0"
 
 /// SDK'nın kendiliğinden gönderdiği "uygulama açıldı" olayının adı. Panelde hareketsizlik tetiği
 /// ("N gündür açmayan kullanıcı") bu olayı izler; adı sunucudaki önerilen adla aynıdır.

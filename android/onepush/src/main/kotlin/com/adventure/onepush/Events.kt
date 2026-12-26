@@ -18,6 +18,8 @@ data class PushEvent(
     val params: Map<String, String>?,
     val tsMs: Long,
     val environment: OnePushEnvironment,
+    /** Açılışta dokunulan düğmenin kimliği (gövdeye dokunulduysa null). Sunucuya `action` olarak gider. */
+    val action: String? = null,
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("type", kind.wire)
@@ -26,6 +28,7 @@ data class PushEvent(
         pushId?.let { put("push_id", it) }
         eventName?.let { put("event_name", it) }
         params?.let { put("params", JSONObject(it)) }
+        action?.let { put("action", it) }
     }
 
     companion object {
@@ -36,6 +39,7 @@ data class PushEvent(
             params = o.optJSONObject("params")?.let { p -> p.keys().asSequence().associateWith { p.getString(it) } },
             tsMs = parseIso8601(o.getString("ts")),
             environment = OnePushEnvironment.values().first { it.wire == o.getString("environment") },
+            action = o.optString("action").takeIf { o.has("action") },
         )
 
         private fun fmt() = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }

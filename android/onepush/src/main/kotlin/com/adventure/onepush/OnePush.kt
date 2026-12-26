@@ -33,6 +33,7 @@ import java.util.TimeZone
 object OnePush {
     @Volatile private var shared: OnePushClient? = null
     val client: OnePushClient? get() = shared
+    @Volatile private var appContext: Context? = null
     private var lifecycleRegistered = false
     private var startedActivities = 0
 
@@ -45,6 +46,10 @@ object OnePush {
             environment = env, bundleId = app.packageName,
         )
         shared = c
+        appContext = app
+        // Sunucunun yalnız veriyle gönderdiği bildirimi (düğmeli bildirim) SDK çizer; uygulamanın mevcut
+        // `OnePush.handle(m.data)` çağrısı yeter, ek kod gerekmez.
+        c.displayer = { p -> runCatching { OnePushNotifications.show(app, p, OnePushNotifications.smallIcon(app, config.smallIcon)) } }
         c.setPermission(permissionStatus(app))
         c.flush()
         observeForeground(app)
@@ -105,12 +110,23 @@ object OnePush {
     /** Kullanıcı bildirime DOKUNDU. Bizim değilse false. */
     fun didOpen(data: Map<String, String?>?): Boolean = shared?.handle(data, opened = true) ?: false
 
-    /** Açılış Intent'i: FCM data alanları extras'tadır. */
+    /** Kullanıcı bildirimin `action` kimlikli düğmesine dokundu (gövdeye dokunulduysa null). */
+    fun didOpen(data: Map<String, String?>?, action: String?): Boolean = shared?.handle(data, opened = true, action = action) ?: false
+
+    /**
+     * Açılış Intent'i: FCM data alanları extras'tadır. SDK'nın çizdiği bildirimde dokunulan düğmenin kimliği de
+     * oradadır; açılış o düğmeyle bildirilir ve bildirim kapatılır (düğmeye dokunmak onu kendiliğinden kapatmaz).
+     */
     fun handleIntent(intent: Intent?): Boolean {
         val extras = intent?.extras ?: return false
         val data = HashMap<String, String?>()
         for (k in extras.keySet()) data[k] = extras.get(k)?.toString()
-        return didOpen(data)
+        val ours = didOpen(data, data[OnePushPayload.ACTION])
+        if (ours) {
+            val p = OnePushPayload.from(data); val ctx = appContext
+            if (p != null && ctx != null) runCatching { OnePushNotifications.cancel(ctx, p) }
+        }
+        return ours
     }
 
     /**
@@ -121,7 +137,7 @@ object OnePush {
     fun onLink(handler: ((OnePushLink) -> Unit)?) { shared?.onLink = handler }
 
     /** Bildirimin bağlantısı ve eşleştiği ekran (kanca kullanmayan uygulamalar için). */
-    fun linkFor(data: Map<String, String?>?): OnePushLink? = shared?.linkFor(data)
+    fun linkFor(data: Map<String, String?>?, action: String? = null): OnePushLink? = shared?.linkFor(data, action)
 
     val inbox: List<InboxItem> get() = shared?.inboxItems() ?: emptyList()
     fun markInboxRead(pushId: String) { shared?.markInboxRead(pushId) }
